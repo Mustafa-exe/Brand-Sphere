@@ -1,0 +1,32 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    @apply bg-background text-ink font-inter antialiased;
+  }
+
+  h1, h2, h3, h4, h5, h6 {
+    @apply font-newsreader;
+  }
+
+  @media (pointer: coarse) {
+    button,
+    input:not([type='checkbox']),
+    select,
+    textarea {
+      min-height: 40px;
+    }
+  }
+}
+
+@layer utilities {
+  .text-data {
+    @apply font-mono;
+  }
+  
+  .hover-row {
+    @apply transition-colors hover:bg-[#F1EFEA];
+  }
+}

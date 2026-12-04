@@ -1,0 +1,171 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function userPath(uid) {
+      return /databases/$(database)/documents/users/$(uid);
+    }
+
+    function workspacePath(wid) {
+      return /databases/$(database)/documents/workspaces/$(wid);
+    }
+
+    function memberPath(wid, uid) {
+      return /databases/$(database)/documents/workspaces/$(wid)/members/$(uid);
+    }
+
+    function isOwnerWorkspaceSetup(wid) {
+      return signedIn() &&
+        !exists(userPath(request.auth.uid)) &&
+        existsAfter(userPath(request.auth.uid)) &&
+        getAfter(userPath(request.auth.uid)).data.workspaceId == wid &&
+        existsAfter(workspacePath(wid)) &&
+        getAfter(workspacePath(wid)).data.ownerUid == request.auth.uid &&
+        getAfter(workspacePath(wid)).data.name ==
+          getAfter(userPath(request.auth.uid)).data.workspaceName &&
+        existsAfter(memberPath(wid, request.auth.uid)) &&
+        getAfter(memberPath(wid, request.auth.uid)).data.uid == request.auth.uid &&
+        getAfter(memberPath(wid, request.auth.uid)).data.email == request.auth.token.email &&
+        getAfter(memberPath(wid, request.auth.uid)).data.role == 'owner';
+    }
+
+    function isMember(wid) {
+      return signedIn() &&
+        exists(memberPath(wid, request.auth.uid));
+    }
+
+    function memberRole(wid) {
+      return get(memberPath(wid, request.auth.uid)).data.role;
+    }
+
+    function canWrite(wid) {
+      return isMember(wid) && memberRole(wid) in ['owner', 'admin', 'analyst'];
+    }
+
+    function canManage(wid) {
+      return isMember(wid) && memberRole(wid) in ['owner', 'admin'];
+    }
+
+    function validOnboardingProfile(profile) {
+      return profile is map &&
+        profile.keys().hasAll([
+          'company', 'domain', 'sector', 'size', 'region',
+          'audiences', 'offerings', 'differentiators', 'competitors', 'goals'
+        ]) &&
+        profile.keys().hasOnly([
+          'company', 'domain', 'sector', 'size', 'region',
+          'audiences', 'offerings', 'differentiators', 'competitors', 'goals'
+        ]) &&
+        profile.company is string && profile.company.size() > 0 && profile.company.size() <= 120 &&
+        profile.domain is string && profile.domain.size() <= 253 &&
+        profile.domain.matches('^([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$') &&
+        profile.sector is string && profile.sector.size() > 0 && profile.sector.size() <= 80 &&
+        profile.size is string && profile.size.size() > 0 && profile.size.size() <= 80 &&
+        profile.region is string && profile.region.size() > 0 && profile.region.size() <= 100 &&
+        profile.audiences is string && profile.audiences.size() <= 2000 &&
+        profile.offerings is string && profile.offerings.size() <= 2000 &&
+        profile.differentiators is string && profile.differentiators.size() <= 2000 &&
+        profile.competitors is string && profile.competitors.size() <= 2000 &&
+        profile.goals is list && profile.goals.size() <= 6 &&
+        profile.goals.hasOnly([
+          'Increase category awareness',
+          'Accelerate competitive response',
+          'Identify emerging demand',
+          'Improve content resonance',
+          'Enable executive planning',
+          'Reduce research overhead'
+        ]);
+    }
+
+    match /users/{uid} {
+      allow read: if signedIn() && request.auth.uid == uid;
+      allow create: if signedIn() &&
+        request.auth.uid == uid &&
+        request.resource.data.keys().hasOnly([
+          'uid', 'email', 'name', 'workspaceId', 'workspaceName',
+          'role', 'onboardingComplete', 'createdAt'
+        ]) &&
+        request.resource.data.uid == uid &&
+        request.resource.data.email == request.auth.token.email &&
+        request.resource.data.name is string &&
+        request.resource.data.name.size() > 0 &&
+        request.resource.data.name.size() <= 120 &&
+        request.resource.data.workspaceId is string &&
+        request.resource.data.workspaceName is string &&
+        request.resource.data.workspaceName.size() > 0 &&
+        request.resource.data.workspaceName.size() <= 120 &&
+        request.resource.data.role == 'owner' &&
+        request.resource.data.onboardingComplete == false &&
+        request.resource.data.createdAt == request.time &&
+        isOwnerWorkspaceSetup(request.resource.data.workspaceId);
+      allow update: if signedIn() &&
+        request.auth.uid == uid &&
+        resource.data.workspaceId is string &&
+        canManage(resource.data.workspaceId) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'workspaceName', 'onboardingComplete', 'onboardingCompletedAt'
+        ]) &&
+        request.resource.data.workspaceName is string &&
+        request.resource.data.workspaceName.size() > 0 &&
+        request.resource.data.workspaceName.size() <= 120 &&
+        request.resource.data.onboardingComplete == true &&
+        request.resource.data.onboardingCompletedAt == request.time &&
+        getAfter(workspacePath(resource.data.workspaceId)).data.setupComplete == true &&
+        getAfter(workspacePath(resource.data.workspaceId)).data.profile.company ==
+          request.resource.data.workspaceName;
+      allow delete: if false;
+    }
+
+    match /workspaces/{wid} {
+      allow read: if isMember(wid);
+      allow create: if isOwnerWorkspaceSetup(wid) &&
+        request.resource.data.keys().hasOnly(['name', 'ownerUid', 'createdAt']) &&
+        request.resource.data.name is string &&
+        request.resource.data.name.size() > 0 &&
+        request.resource.data.name.size() <= 120 &&
+        request.resource.data.ownerUid == request.auth.uid &&
+        request.resource.data.createdAt == request.time;
+      allow update: if canManage(wid) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'name', 'profile', 'setupComplete', 'updatedAt'
+        ]) &&
+        validOnboardingProfile(request.resource.data.profile) &&
+        request.resource.data.name == request.resource.data.profile.company &&
+        request.resource.data.setupComplete == true &&
+        request.resource.data.updatedAt == request.time;
+      allow delete: if canManage(wid);
+
+      match /members/{uid} {
+        allow read: if isMember(wid);
+        allow create: if signedIn() &&
+          request.auth.uid == uid &&
+          isOwnerWorkspaceSetup(wid) &&
+          request.resource.data.keys().hasOnly(['uid', 'email', 'name', 'role', 'joinedAt']) &&
+          request.resource.data.uid == uid &&
+          request.resource.data.email == request.auth.token.email &&
+          request.resource.data.name is string &&
+          request.resource.data.name.size() > 0 &&
+          request.resource.data.name.size() <= 120 &&
+          request.resource.data.role == 'owner' &&
+          request.resource.data.joinedAt == request.time;
+        allow update, delete: if canManage(wid);
+      }
+
+      match /admin/{document=**} {
+        allow read, write: if signedIn() && request.auth.token.superuser == true;
+      }
+
+      match /{collection}/{documentId} {
+        allow read: if isMember(wid) && collection != 'admin';
+        allow create, update, delete: if canWrite(wid) && collection != 'members' && collection != 'admin';
+      }
+    }
+
+    match /admin/{document=**} {
+      allow read, write: if signedIn() && request.auth.token.superuser == true;
+    }
+  }
+}

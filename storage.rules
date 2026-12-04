@@ -1,0 +1,27 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isMember(wid) {
+      return signedIn() &&
+        firestore.exists(/databases/(default)/documents/workspaces/$(wid)/members/$(request.auth.uid));
+    }
+
+    function canWrite(wid) {
+      return isMember(wid) &&
+        firestore.get(/databases/(default)/documents/workspaces/$(wid)/members/$(request.auth.uid)).data.role
+          in ['owner', 'admin', 'analyst'];
+    }
+
+    match /workspaces/{wid}/{filePath=**} {
+      allow read: if isMember(wid);
+      allow create, update: if canWrite(wid) &&
+        request.resource.size < 10 * 1024 * 1024 &&
+        request.resource.contentType.matches('(image/(png|jpeg|webp|gif)|application/pdf|text/csv)');
+      allow delete: if canWrite(wid);
+    }
+  }
+}

@@ -1,0 +1,593 @@
+import { createRemoteJWKSet, jwtVerify } from 'jose'
+
+interface Env {
+  FIREBASE_PROJECT_ID: string
+  ALLOWED_ORIGINS: string
+  META_ACCESS_TOKEN?: string
+  META_IG_USER_ID?: string
+  META_GRAPH_API_VERSION?: string
+}
+
+interface GdeltArticle {
+  title?: string
+  url?: string
+  domain?: string
+  seendate?: string
+  language?: string
+  sourcecountry?: string
+}
+
+interface HackerNewsHit {
+  title?: string
+  url?: string
+  created_at?: string
+  created_at_i?: number
+  objectID?: string
+}
+
+interface MetaMedia {
+  id?: string
+  caption?: string
+  permalink?: string
+  timestamp?: string
+  like_count?: number
+  comments_count?: number
+  view_count?: number
+}
+
+interface MetaPagePost {
+  id?: string
+  message?: string
+  created_time?: string
+  permalink_url?: string
+  reactions?: { summary?: { total_count?: number } }
+  comments?: { summary?: { total_count?: number } }
+}
+
+interface MetaGraphResponse {
+  error?: { message?: string }
+  id?: string
+  name?: string
+  username?: string
+  business_discovery?: {
+    name?: string
+    username?: string
+    media?: { data?: MetaMedia[] }
+  }
+  data?: MetaPagePost[]
+}
+
+interface PublicArticle {
+  title: string
+  url: string
+  domain: string
+  publishedAt: string
+  language: string
+  sourceCountry: string
+}
+
+interface PublicSocialPost {
+  postId: string
+  text: string
+  url: string
+  publishedAt: string
+  likes?: number
+  reactions?: number
+  comments?: number
+  views?: number
+}
+
+interface PublicSocialResult {
+  platform: 'instagram' | 'facebook'
+  source: string
+  fetchedAt: string
+  accountName?: string
+  posts: PublicSocialPost[]
+}
+
+interface PublicNewsResult {
+  source: string
+  fetchedAt: string
+  articles: PublicArticle[]
+}
+
+const firebaseKeys = createRemoteJWKSet(
+  new URL('https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com'),
+)
+const apiUrl = 'https://api.gdeltproject.org/api/v2/doc/doc'
+const metaGraphUrl = 'https://graph.facebook.com'
+
+function validHttpsUrl(value: string | undefined): string | null {
+  if (!value) return null
+  try {
+    const url = new URL(value)
+    if (url.protocol !== 'https:') return null
+    return url.toString()
+  } catch {
+    return null
+  }
+}
+
+function socialProfileIdentity(profile: string, platform: 'instagram' | 'facebook'): string | null {
+  try {
+    const url = new URL(profile)
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return null
+    const hostname = url.hostname.toLowerCase()
+    const segments = url.pathname.split('/').filter(Boolean)
+
+    if (platform === 'instagram') {
+      if (!['instagram.com', 'www.instagram.com'].includes(hostname) || segments.length !== 1) return null
+      return /^[A-Za-z0-9._]{1,30}$/.test(segments[0]) ? segments[0] : null
+    }
+
+    if (!['facebook.com', 'www.facebook.com', 'm.facebook.com', 'fb.com'].includes(hostname)) return null
+    if (segments[0]?.toLowerCase() === 'profile.php') {
+      const id = url.searchParams.get('id')
+      return id && /^\d+$/.test(id) ? id : null
+    }
+    if (segments[0]?.toLowerCase() === 'pages' && segments.length >= 3 && /^\d+$/.test(segments[2])) {
+      return segments[2]
+    }
+    if (!segments[0] || ['groups', 'watch', 'events', 'marketplace'].includes(segments[0].toLowerCase())) return null
+    return /^[A-Za-z0-9._-]{1,100}$/.test(segments[0]) ? segments[0] : null
+  } catch {
+    return null
+  }
+}
+
+async function fetchMetaJson(url: URL, accessToken: string): Promise<MetaGraphResponse> {
+  const response = await fetch(url, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+    signal: AbortSignal.timeout(20000),
+  })
+  let payload: MetaGraphResponse
+  try {
+    payload = await response.json() as MetaGraphResponse
+  } catch {
+    throw new Error(`Meta returned an unreadable response (${response.status}).`)
+  }
+  if (!response.ok || payload.error) {
+    const message = payload.error?.message?.slice(0, 300)
+    throw new Error(message || `Meta Graph API returned ${response.status}.`)
+  }
+  return payload
+}
+
+async function searchInstagram(profile: string, env: Env): Promise<PublicSocialResult> {
+  const username = socialProfileIdentity(profile, 'instagram')
+  if (!username) throw new Error('Enter a valid Instagram profile URL.')
+  if (!env.META_ACCESS_TOKEN || !env.META_IG_USER_ID) {
+    throw new Error('Instagram monitoring needs META_ACCESS_TOKEN and META_IG_USER_ID configured on the Worker.')
+  }
+
+  const version = env.META_GRAPH_API_VERSION || 'v27.0'
+  const url = new URL(`${version}/${encodeURIComponent(env.META_IG_USER_ID)}`, metaGraphUrl)
+  url.searchParams.set(
+    'fields',
+    `business_discovery.username(${username}){name,username,media.limit(25){id,caption,permalink,timestamp,like_count,comments_count,view_count}}`,
+  )
+  const payload = await fetchMetaJson(url, env.META_ACCESS_TOKEN)
+  const account = payload.business_discovery
+  if (!account) throw new Error('Meta did not return this Instagram profile. It may be private or not a Business/Creator account.')
+
+  const posts = (account.media?.data || []).flatMap((media) => {
+    const url = validHttpsUrl(media.permalink)
+    const publishedAt = media.timestamp ? new Date(media.timestamp) : null
+    if (!media.id || !url || !publishedAt || Number.isNaN(publishedAt.getTime())) return []
+    return [{
+      postId: media.id,
+      text: media.caption || '',
+      url,
+      publishedAt: publishedAt.toISOString(),
+      ...(Number.isFinite(media.like_count) ? { likes: media.like_count } : {}),
+      ...(Number.isFinite(media.comments_count) ? { comments: media.comments_count } : {}),
+      ...(Number.isFinite(media.view_count) ? { views: media.view_count } : {}),
+    }]
+  })
+
+  return {
+    platform: 'instagram',
+    source: 'Instagram Graph API',
+    fetchedAt: new Date().toISOString(),
+    accountName: account.name || account.username || username,
+    posts,
+  }
+}
+
+async function searchFacebook(profile: string, env: Env): Promise<PublicSocialResult> {
+  const page = socialProfileIdentity(profile, 'facebook')
+  if (!page) throw new Error('Enter a valid Facebook Page URL.')
+  if (!env.META_ACCESS_TOKEN) {
+    throw new Error('Facebook monitoring needs META_ACCESS_TOKEN configured on the Worker.')
+  }
+
+  const version = env.META_GRAPH_API_VERSION || 'v27.0'
+  const accountUrl = new URL(`${version}/${encodeURIComponent(page)}`, metaGraphUrl)
+  accountUrl.searchParams.set('fields', 'id,name')
+  const account = await fetchMetaJson(accountUrl, env.META_ACCESS_TOKEN)
+  if (!account.id) throw new Error('Meta did not return this Facebook Page.')
+
+  const postsUrl = new URL(`${version}/${encodeURIComponent(account.id)}/feed`, metaGraphUrl)
+  postsUrl.searchParams.set('limit', '25')
+  postsUrl.searchParams.set('fields', 'id,message,created_time,permalink_url,reactions.limit(0).summary(true),comments.limit(0).summary(true)')
+  const payload = await fetchMetaJson(postsUrl, env.META_ACCESS_TOKEN)
+  const posts = (payload.data || []).flatMap((post) => {
+    const url = validHttpsUrl(post.permalink_url)
+    const publishedAt = post.created_time ? new Date(post.created_time) : null
+    if (!post.id || !url || !publishedAt || Number.isNaN(publishedAt.getTime())) return []
+    return [{
+      postId: post.id,
+      text: post.message || '',
+      url,
+      publishedAt: publishedAt.toISOString(),
+      ...(Number.isFinite(post.reactions?.summary?.total_count)
+        ? { reactions: post.reactions?.summary?.total_count }
+        : {}),
+      ...(Number.isFinite(post.comments?.summary?.total_count)
+        ? { comments: post.comments?.summary?.total_count }
+        : {}),
+    }]
+  })
+
+  return {
+    platform: 'facebook',
+    source: 'Facebook Graph API',
+    fetchedAt: new Date().toISOString(),
+    accountName: account.name || page,
+    posts,
+  }
+}
+
+async function fetchPublicSocial(
+  request: Request,
+  env: Env,
+  origin: string,
+): Promise<Response> {
+  const url = new URL(request.url)
+  const platform = url.searchParams.get('platform')
+  const profile = url.searchParams.get('profile') || ''
+  if (platform !== 'instagram' && platform !== 'facebook') {
+    return jsonResponse({ error: 'Choose Instagram or Facebook for API-based social monitoring.' }, 400, origin)
+  }
+  if (!profile || profile.length > 500) {
+    return jsonResponse({ error: 'Provide a valid public social profile URL.' }, 400, origin)
+  }
+
+  const cacheKey = new Request(
+    `${url.origin}/cache/social?platform=${platform}&profile=${encodeURIComponent(profile)}`,
+  )
+  const cached = await caches.default.match(cacheKey)
+  if (cached) return jsonResponse(await cached.json(), cached.status, origin)
+
+  try {
+    const result = platform === 'instagram'
+      ? await searchInstagram(profile, env)
+      : await searchFacebook(profile, env)
+    await caches.default.put(cacheKey, new Response(JSON.stringify(result), {
+      headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=300' },
+    }))
+    return jsonResponse(result, 200, origin)
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'The social provider could not be reached.'
+    console.error(`Public ${platform} monitoring failed`, message)
+    const status = /needs META_/.test(message) ? 503 : 502
+    return jsonResponse({ error: message }, status, origin)
+  }
+}
+
+function jsonResponse(
+  body: unknown,
+  status: number,
+  origin: string,
+  extraHeaders: Record<string, string> = {},
+): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Access-Control-Allow-Origin': origin,
+      'Access-Control-Allow-Headers': 'Authorization, Content-Type',
+      'Access-Control-Allow-Methods': 'GET, OPTIONS',
+      'Access-Control-Max-Age': '86400',
+      'Access-Control-Expose-Headers': 'Retry-After',
+      'Vary': 'Origin',
+      'Cache-Control': 'no-store',
+      ...extraHeaders,
+    },
+  })
+}
+
+async function unavailableResponse(cacheKey: Request, origin: string): Promise<Response> {
+  const body = { error: 'GDELT is temporarily unavailable and the Hacker News fallback could not be reached. Wait at least 60 seconds before retrying.' }
+  const headers = {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'public, max-age=60',
+    'Retry-After': '60',
+  }
+  await caches.default.put(cacheKey, new Response(JSON.stringify(body), { status: 503, headers }))
+  return jsonResponse(body, 503, origin, { 'Retry-After': '60' })
+}
+
+function preflightResponse(origin: string): Response {
+  return new Response(null, {
+    status: 204,
+    headers: {
+      'Access-Control-Allow-Origin': origin,
+      'Access-Control-Allow-Headers': 'Authorization, Content-Type',
+      'Access-Control-Allow-Methods': 'GET, OPTIONS',
+      'Access-Control-Max-Age': '86400',
+      'Vary': 'Origin',
+    },
+  })
+}
+
+function normalizePublishedAt(value: string | undefined): string | null {
+  const match = value?.match(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z?$/)
+  if (!match) return null
+  return `${match[1]}-${match[2]}-${match[3]}T${match[4]}:${match[5]}:${match[6]}Z`
+}
+
+async function searchHackerNews(query: string, timespan: string): Promise<PublicNewsResult> {
+  const fallbackQuery = query
+    .replace(/["()]/g, ' ')
+    .replace(/\b(?:AND|OR|NOT)\b/gi, ' ')
+    .replace(/\b(?:site|domain):[^\s]+/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  const days = Number.parseInt(timespan, 10)
+  const earliest = Math.floor(Date.now() / 1000) - days * 24 * 60 * 60
+  const search = async (term: string, attribute: 'title' | 'url'): Promise<HackerNewsHit[]> => {
+    const url = new URL('https://hn.algolia.com/api/v1/search_by_date')
+    url.search = new URLSearchParams({
+      query: term,
+      tags: 'story',
+      hitsPerPage: '100',
+      numericFilters: `created_at_i>${earliest}`,
+      restrictSearchableAttributes: attribute,
+    }).toString()
+    const response = await fetch(url, { signal: AbortSignal.timeout(20000) })
+    if (!response.ok) throw new Error(`Hacker News Search returned ${response.status}.`)
+    const payload = await response.json() as { hits?: HackerNewsHit[] }
+    return payload.hits || []
+  }
+
+  const competitorQuery = query.match(/^"([^"]+)"\s+OR\s+domain:([a-z0-9.-]+)$/i)
+  let hits: HackerNewsHit[]
+  let isCompetitorQuery = false
+  let companyName = ''
+  let competitorDomain = ''
+  if (competitorQuery) {
+    isCompetitorQuery = true
+    companyName = competitorQuery[1].trim()
+    competitorDomain = competitorQuery[2].toLowerCase()
+    const [nameHits, domainHits] = await Promise.all([
+      companyName.length > 4 ? search(companyName, 'title') : Promise.resolve([]),
+      search(competitorDomain, 'url'),
+    ])
+    hits = [...nameHits, ...domainHits]
+  } else {
+    const domainQuery = query.match(/^\s*(?:site|domain):([a-z0-9.-]+)\s*$/i)
+    if (domainQuery) {
+      competitorDomain = domainQuery[1].toLowerCase()
+      hits = await search(competitorDomain, 'url')
+    } else {
+      if (!fallbackQuery) throw new Error('The query has no searchable terms for Hacker News.')
+      hits = await search(fallbackQuery, 'title')
+    }
+  }
+
+  const uniqueHits = new Map<string, HackerNewsHit>()
+  for (const hit of hits) {
+    const id = hit.objectID || hit.url
+    if (id) uniqueHits.set(id, hit)
+  }
+
+  const containsExactPhrase = (text: string, phrase: string) => {
+    const normalizedText = ` ${text.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()} `
+    const normalizedPhrase = phrase.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+    return Boolean(normalizedPhrase) && normalizedText.includes(` ${normalizedPhrase} `)
+  }
+  const articles = Array.from(uniqueHits.values()).flatMap((hit) => {
+    const title = hit.title?.trim()
+    const storyUrl = hit.url || (hit.objectID ? `https://news.ycombinator.com/item?id=${hit.objectID}` : '')
+    if (!title || !storyUrl) return []
+
+    let parsedUrl: URL
+    try {
+      parsedUrl = new URL(storyUrl)
+    } catch {
+      return []
+    }
+    if (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') return []
+    const exactDomain = competitorDomain &&
+      (parsedUrl.hostname.toLowerCase() === competitorDomain ||
+        parsedUrl.hostname.toLowerCase().endsWith(`.${competitorDomain}`))
+    if (isCompetitorQuery) {
+      const exactName = companyName.length > 4 && containsExactPhrase(title, companyName)
+      if (!exactDomain && !exactName) return []
+    } else if (fallbackQuery && !competitorDomain) {
+      const terms = fallbackQuery.toLowerCase().split(/\s+/).filter(Boolean)
+      if (!terms.every((term) => containsExactPhrase(title, term))) return []
+    } else if (competitorDomain && !exactDomain) {
+      return []
+    }
+
+    const date = hit.created_at ? new Date(hit.created_at) :
+      hit.created_at_i ? new Date(hit.created_at_i * 1000) : null
+    if (!date || Number.isNaN(date.getTime())) return []
+
+    return [{
+      title,
+      url: storyUrl,
+      domain: parsedUrl.hostname,
+      publishedAt: date.toISOString(),
+      language: '',
+      sourceCountry: '',
+    }]
+  })
+
+  return { source: 'Hacker News (Algolia)', fetchedAt: new Date().toISOString(), articles }
+}
+
+async function fallbackResponse(
+  cacheKey: Request,
+  origin: string,
+  query: string,
+  timespan: string,
+  primaryError: unknown,
+): Promise<Response> {
+  try {
+    const result = await searchHackerNews(query, timespan)
+    await caches.default.put(cacheKey, new Response(JSON.stringify(result), {
+      headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=900' },
+    }))
+    return jsonResponse(result, 200, origin)
+  } catch (fallbackError) {
+    console.error('Both public news providers failed', { primaryError, fallbackError })
+    return unavailableResponse(cacheKey, origin)
+  }
+}
+
+async function authenticate(request: Request, projectId: string): Promise<boolean> {
+  const authorization = request.headers.get('Authorization')
+  const token = authorization?.match(/^Bearer (.+)$/i)?.[1]
+  if (!token) return false
+
+  try {
+    await jwtVerify(token, firebaseKeys, {
+      issuer: `https://securetoken.google.com/${projectId}`,
+      audience: projectId,
+    })
+    return true
+  } catch (error) {
+    console.warn('Rejected invalid Firebase ID token', error)
+    return false
+  }
+}
+
+function allowedOrigin(request: Request, env: Env): string | null {
+  const origin = request.headers.get('Origin')
+  if (!origin || !env.ALLOWED_ORIGINS.split(',').map((item) => item.trim()).includes(origin)) {
+    return null
+  }
+  return origin
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const requestUrl = new URL(request.url)
+    if (request.method === 'GET' && requestUrl.pathname === '/' && !request.headers.has('Origin')) {
+      return new Response(
+        'Brand Sphere public-news relay is running. Open the Brand Sphere app and refresh a tracked query. The /api/news endpoint requires an allowed app origin and Firebase sign-in.',
+        { headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } },
+      )
+    }
+
+    const origin = allowedOrigin(request, env)
+    if (!origin) return new Response('Origin not allowed', { status: 403 })
+    if (request.method === 'OPTIONS') return preflightResponse(origin)
+    if (request.method !== 'GET') return jsonResponse({ error: 'Method not allowed' }, 405, origin)
+    if (!await authenticate(request, env.FIREBASE_PROJECT_ID)) {
+      return jsonResponse({ error: 'Sign in to use public monitoring.' }, 401, origin)
+    }
+
+    if (requestUrl.pathname === '/api/social') {
+      return fetchPublicSocial(request, env, origin)
+    }
+    if (requestUrl.pathname !== '/api/news') {
+      return jsonResponse({ error: 'Endpoint not found.' }, 404, origin)
+    }
+
+    const query = requestUrl.searchParams.get('query')?.trim() || ''
+    const timespan = requestUrl.searchParams.get('timespan') || '30d'
+    if (!query || query.length > 200 || /[\u0000-\u001f]/.test(query)) {
+      return jsonResponse({ error: 'Enter a search query of 1–200 characters.' }, 400, origin)
+    }
+    if (!['7d', '30d', '90d'].includes(timespan)) {
+      return jsonResponse({ error: 'Choose a supported news time range.' }, 400, origin)
+    }
+
+    const cacheKey = new Request(
+        `${new URL(request.url).origin}/cache/news-v2?query=${encodeURIComponent(query)}&timespan=${timespan}`,
+    )
+    const cached = await caches.default.match(cacheKey)
+    if (cached) {
+      const retryAfter = cached.headers.get('Retry-After')
+      return jsonResponse(
+        await cached.json(),
+        cached.status,
+        origin,
+        retryAfter ? { 'Retry-After': retryAfter } : {},
+      )
+    }
+
+    const upstreamUrl = new URL(apiUrl)
+    upstreamUrl.search = new URLSearchParams({
+      query,
+      mode: 'ArtList',
+      format: 'json',
+      maxrecords: '100',
+      timespan,
+      sort: 'DateDesc',
+    }).toString()
+
+    let upstream: Response
+    try {
+      upstream = await fetch(upstreamUrl, { signal: AbortSignal.timeout(20000) })
+    } catch (error) {
+      return fallbackResponse(cacheKey, origin, query, timespan, error)
+    }
+    if (upstream.status === 429 || upstream.status >= 500) {
+      return fallbackResponse(cacheKey, origin, query, timespan, `GDELT returned ${upstream.status}.`)
+    }
+    if (!upstream.ok) {
+      console.error('Public news source returned an error', upstream.status)
+      return jsonResponse({ error: 'The public news source returned an error. Try again later.' }, 502, origin)
+    }
+
+    let responseText: string
+    try {
+      responseText = await upstream.text()
+    } catch (error) {
+      return fallbackResponse(cacheKey, origin, query, timespan, error)
+    }
+
+    let payload: { articles?: GdeltArticle[] }
+    try {
+      payload = JSON.parse(responseText) as { articles?: GdeltArticle[] }
+    } catch (error) {
+      return fallbackResponse(cacheKey, origin, query, timespan, error)
+    }
+    if (!Array.isArray(payload.articles)) {
+      return fallbackResponse(cacheKey, origin, query, timespan, 'GDELT returned an unexpected response shape.')
+    }
+
+    const fetchedAt = new Date().toISOString()
+    const articles = (payload.articles || []).flatMap((article) => {
+      const title = article.title?.trim()
+      const url = article.url?.trim()
+      const publishedAt = normalizePublishedAt(article.seendate)
+      if (!title || !url || !publishedAt) return []
+      let parsedUrl: URL
+      try {
+        parsedUrl = new URL(url)
+      } catch {
+        return []
+      }
+      if (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') return []
+      return [{
+        title,
+        url,
+        domain: article.domain || parsedUrl.hostname,
+        publishedAt,
+        language: article.language || '',
+        sourceCountry: article.sourcecountry || '',
+      }]
+    })
+    const result = { source: 'GDELT DOC 2.0', fetchedAt, articles }
+    await caches.default.put(cacheKey, new Response(JSON.stringify(result), {
+      headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=900' },
+    }))
+    return jsonResponse(result, 200, origin)
+  },
+}
