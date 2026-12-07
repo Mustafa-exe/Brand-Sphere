@@ -270,6 +270,11 @@ async function fetchPublicSocial(
   } catch (error) {
     const message = error instanceof Error ? error.message : 'The social provider could not be reached.'
     console.error(`Public ${platform} monitoring failed`, message)
+    if (platform === 'facebook' && /Page Public (?:Content|Metadata) Access|pages_read_engagement/i.test(message)) {
+      return jsonResponse({
+        error: 'Meta denied access to this Facebook Page. Reading posts from competitor Pages requires Meta approval for Page Public Content Access.',
+      }, 403, origin)
+    }
     const status = /needs META_/.test(message) ? 503 : 502
     return jsonResponse({ error: message }, status, origin)
   }
