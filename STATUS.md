@@ -11,11 +11,11 @@
 - Profile and user preference settings, along with Studio drafts, remain stored in the current browser.
 - Administrative tenant operations are unavailable in the client.
 
-## External setup still required
+## Production deployment
 
-The Cloudflare Worker bundle builds, but the Worker has not been deployed. To enable news refreshes in production, deploy it with Wrangler, then configure `VITE_NEWS_WORKER_URL` in the frontend build environment. Social refresh also requires Meta API credentials and the relevant Meta app permissions/approval; live provider reads remain unverified until those are configured. See `README.md`. GDELT, Hacker News, and Meta control their own availability and rate limits.
+Firebase Hosting serves [Brand Sphere](https://brandspehere.tech/). The production frontend uses the deployed [Cloudflare Worker](https://brand-sphere-news.brand-sphere-news-worker.workers.dev/). Keep `VITE_NEWS_WORKER_URL` set to that endpoint in production builds.
 
-Firebase Hosting was previously checked and returned 404; hosting deployment must be completed separately. A signed-in, end-to-end live news refresh has not yet been verified.
+The Instagram Business Discovery query passed in Meta Graph API Explorer. Social refresh in the hosted app requires the production Meta token in the Worker secret store and a signed-in end-to-end check. Facebook competitor posts also require Page Public Content Access. A signed-in live news refresh remains unverified.
 
 ## Validation
 
