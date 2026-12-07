@@ -13,7 +13,7 @@
 
 ## Production deployment
 
-Firebase Hosting serves [Brand Sphere](https://brandspehere.tech/). The production frontend uses the deployed [Cloudflare Worker](https://brand-sphere-news.brand-sphere-news-worker.workers.dev/). Keep `VITE_NEWS_WORKER_URL` set to that endpoint in production builds.
+Firebase Hosting serves [Brand Sphere](https://brandspehere.tech/). The production frontend uses the deployed [Cloudflare Worker](https://api.brandspehere.tech/). Keep `VITE_NEWS_WORKER_URL` set to that endpoint in production builds.
 
 The Instagram Business Discovery query passed in Meta Graph API Explorer. Social refresh in the hosted app requires the production Meta token in the Worker secret store and a signed-in end-to-end check. Facebook competitor posts also require Page Public Content Access. A signed-in live news refresh remains unverified.
 
