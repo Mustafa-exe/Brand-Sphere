@@ -6,6 +6,9 @@ interface Env {
   META_ACCESS_TOKEN?: string
   META_IG_USER_ID?: string
   META_GRAPH_API_VERSION?: string
+  AI_DAILY_LIMIT?: string
+  AI?: { run: (model: string, input: Record<string, unknown>) => Promise<unknown> }
+  VISION_LIMITS?: { get: (key: string) => Promise<string | null>; put: (key: string, value: string, options?: { expirationTtl?: number }) => Promise<void> }
 }
 
 interface GdeltArticle {
@@ -96,6 +99,51 @@ const firebaseKeys = createRemoteJWKSet(
 )
 const apiUrl = 'https://api.gdeltproject.org/api/v2/doc/doc'
 const metaGraphUrl = 'https://graph.facebook.com'
+let visionWindow = ''
+let visionCalls = 0
+
+async function analyzeVision(request: Request, env: Env, origin: string): Promise<Response> {
+  if (!env.AI) return jsonResponse({ error: 'Vision AI is not enabled for this Worker.' }, 503, origin)
+  const today = new Date().toISOString().slice(0, 10)
+  const limit = Math.max(1, Math.min(10, Number(env.AI_DAILY_LIMIT || 10)))
+  const counterKey = `vision:${today}`
+  const storedCalls = env.VISION_LIMITS ? Number(await env.VISION_LIMITS.get(counterKey) || 0) : visionCalls
+  if (storedCalls >= limit) return jsonResponse({ error: 'Daily vision-analysis limit reached. Try again tomorrow.' }, 429, origin, { 'Retry-After': '86400' })
+  let body: { imageUrl?: string; context?: string }
+  try { body = await request.json() as { imageUrl?: string; context?: string } } catch { return jsonResponse({ error: 'Send a JSON body with imageUrl.' }, 400, origin) }
+  const imageUrl = validHttpsUrl(body.imageUrl)
+  if (!imageUrl) return jsonResponse({ error: 'imageUrl must be a valid HTTPS image URL.' }, 400, origin)
+  const image = await fetch(imageUrl)
+  const type = image.headers.get('content-type') || ''
+  const length = Number(image.headers.get('content-length') || 0)
+  if (!image.ok || !type.startsWith('image/') || (length && length > 2_000_000)) return jsonResponse({ error: 'Image could not be safely fetched or is larger than 2 MB.' }, 400, origin)
+  const bytes = new Uint8Array(await image.arrayBuffer())
+  if (bytes.byteLength > 2_000_000) return jsonResponse({ error: 'Image is larger than 2 MB.' }, 400, origin)
+  if (env.VISION_LIMITS) await env.VISION_LIMITS.put(counterKey, String(storedCalls + 1), { expirationTtl: 172800 })
+  else { if (visionWindow !== today) { visionWindow = today; visionCalls = 0 }; visionCalls += 1 }
+  const result = await env.AI.run('@cf/llava-hf/llava-1.5-7b-hf', {
+    image: Array.from(bytes),
+    prompt: `Analyze this public competitor creative for Brand Sphere. Return concise JSON with: visual_summary, detected_text, composition, palette, hook, CTA, strengths, risks, and original_recommendation. Do not identify private people or infer sensitive traits. ${body.context || ''}`,
+  })
+  return jsonResponse({ model: '@cf/llava-hf/llava-1.5-7b-hf', analyzedAt: new Date().toISOString(), result }, 200, origin)
+}
+
+async function analyzePosts(request: Request, env: Env, origin: string): Promise<Response> {
+  if (!env.AI) return jsonResponse({ error: 'Text AI is not enabled for this Worker.' }, 503, origin)
+  const today = new Date().toISOString().slice(0, 10)
+  const limit = Math.max(1, Math.min(10, Number(env.AI_DAILY_LIMIT || 10)))
+  const counterKey = `text:${today}`
+  const storedCalls = env.VISION_LIMITS ? Number(await env.VISION_LIMITS.get(counterKey) || 0) : 0
+  if (storedCalls >= limit) return jsonResponse({ error: 'Daily AI-analysis limit reached. Try again tomorrow.' }, 429, origin, { 'Retry-After': '86400' })
+  let body: { posts?: Array<{ text?: string; platform?: string; likes?: number; reactions?: number; comments?: number; views?: number; url?: string }>; voice?: string }
+  try { body = await request.json() as typeof body } catch { return jsonResponse({ error: 'Send a JSON body with posts.' }, 400, origin) }
+  const posts = Array.isArray(body.posts) ? body.posts.filter((post) => typeof post.text === 'string' && post.text.trim()).slice(0, 20) : []
+  if (!posts.length) return jsonResponse({ error: 'No stored competitor posts are available. Refresh a permitted social profile first.' }, 400, origin)
+  const prompt = `You are Brand Sphere's content intelligence analyst. Analyze these public competitor posts. Return JSON with keys summary, winningPatterns, weakPatterns, performanceRanking, recommendedBrief, originalDraft. Do not copy phrases, invent reach/impressions, or infer sensitive traits. Use only visible metrics. Brand voice: ${body.voice || 'evidence-led'}.\nPOSTS:\n${posts.map((post, index) => `${index + 1}. [${post.platform || 'social'}] ${post.text} | likes:${post.likes || post.reactions || 0} comments:${post.comments || 0} views:${post.views || 0} | ${post.url || ''}`).join('\n')}`
+  if (env.VISION_LIMITS) await env.VISION_LIMITS.put(counterKey, String(storedCalls + 1), { expirationTtl: 172800 })
+  const result = await env.AI.run('@cf/meta/llama-3.2-3b-instruct', { prompt, max_tokens: 1200 })
+  return jsonResponse({ analyzedAt: new Date().toISOString(), sampleSize: posts.length, result }, 200, origin)
+}
 
 function validHttpsUrl(value: string | undefined): string | null {
   if (!value) return null
@@ -491,13 +539,22 @@ export default {
     const origin = allowedOrigin(request, env)
     if (!origin) return new Response('Origin not allowed', { status: 403 })
     if (request.method === 'OPTIONS') return preflightResponse(origin)
-    if (request.method !== 'GET') return jsonResponse({ error: 'Method not allowed' }, 405, origin)
+    if (request.method !== 'GET' && request.method !== 'POST') return jsonResponse({ error: 'Method not allowed' }, 405, origin)
     if (!await authenticate(request, env.FIREBASE_PROJECT_ID)) {
       return jsonResponse({ error: 'Sign in to use public monitoring.' }, 401, origin)
     }
 
     if (requestUrl.pathname === '/api/social') {
+      if (request.method !== 'GET') return jsonResponse({ error: 'Method not allowed' }, 405, origin)
       return fetchPublicSocial(request, env, origin)
+    }
+    if (requestUrl.pathname === '/api/vision') {
+      if (request.method !== 'POST') return jsonResponse({ error: 'Use POST for vision analysis.' }, 405, origin)
+      return analyzeVision(request, env, origin)
+    }
+    if (requestUrl.pathname === '/api/analyze-posts') {
+      if (request.method !== 'POST') return jsonResponse({ error: 'Use POST for post analysis.' }, 405, origin)
+      return analyzePosts(request, env, origin)
     }
     if (requestUrl.pathname !== '/api/news') {
       return jsonResponse({ error: 'Endpoint not found.' }, 404, origin)

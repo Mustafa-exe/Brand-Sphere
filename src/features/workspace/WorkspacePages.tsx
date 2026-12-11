@@ -5,8 +5,8 @@ import { Badge, Button, Card, EmptyState, Input, Modal } from '@/components/ui'
 import { toast } from '@/components/ui/Toast'
 import { useAuth } from '@/hooks'
 import { useWorkspaceCollection } from '@/hooks/useWorkspaceCollection'
-import { db } from '@/lib/firebase'
-import type { NewsArticle, Report, SavedResearch, TrackedTrend, WorkspaceAlert } from '@/lib/workspaceData'
+import { auth, db } from '@/lib/firebase'
+import type { NewsArticle, Report, SavedResearch, SocialPost, TrackedTrend, WorkspaceAlert } from '@/lib/workspaceData'
 import { userStorageKey } from '@/lib/userStorage'
 
 function useStoredState<T>(key: string, initialValue: T) {
@@ -153,6 +153,11 @@ export function StudioPage() {
   const [generated, setGenerated] = useStoredState('studio-draft', '')
   const { items: trends } = useWorkspaceCollection<TrackedTrend>('trends')
   const { items: articles } = useWorkspaceCollection<NewsArticle>('newsArticles')
+  const { items: socialPosts } = useWorkspaceCollection<SocialPost>('socialPosts')
+  const [contentAnalysis, setContentAnalysis] = useStoredState('studio-content-analysis', '')
+  const [imageUrl, setImageUrl] = useState('')
+  const [visionResult, setVisionResult] = useState('')
+  const [visionLoading, setVisionLoading] = useState(false)
   const location = useLocation()
   const navigate = useNavigate()
   const selectedTrend = trends.find((trend) => trend.id === anchor || trend.title === anchor) || trends[0]
@@ -160,6 +165,50 @@ export function StudioPage() {
     ? articles.filter((article) => article.trackedBy?.includes(`trend:${selectedTrend.id}`))
       .sort((left, right) => right.publishedAt.localeCompare(left.publishedAt))
     : []
+  const selectedPosts = socialPosts.filter((post) => post.text.trim()).sort((left, right) => {
+    const score = (post: SocialPost) => (post.likes || post.reactions || 0) + (post.comments || 0) * 2 + (post.views || 0) / 10
+    return score(right) - score(left)
+  }).slice(0, 20)
+
+  const analyzePosts = async () => {
+    if (!selectedPosts.length) { toast.info('Refresh a permitted social profile first to collect posts.'); return }
+    if (!auth.currentUser) { toast.error('Sign in before analyzing posts.'); return }
+    try {
+      const response = await fetch(`${import.meta.env.VITE_NEWS_WORKER_URL}/api/analyze-posts`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${await auth.currentUser.getIdToken()}` }, body: JSON.stringify({ voice: tone, posts: selectedPosts }) })
+      const body = await response.json() as { result?: unknown; error?: string }
+      if (!response.ok) throw new Error(body.error || 'Post analysis failed.')
+      setContentAnalysis(JSON.stringify(body.result, null, 2))
+      toast.success(`AI analyzed ${selectedPosts.length} stored competitor posts.`)
+    } catch (error) { console.error('Post analysis failed', error); toast.error(error instanceof Error ? error.message : 'Post analysis failed.') }
+  }
+
+  const generateSocialDraft = () => {
+    if (!selectedPosts.length) { toast.info('Analyze a stored social sample first.'); return }
+    const theme = selectedPosts[0].text.split(/[.!?]/)[0].trim().slice(0, 110)
+    setGenerated(`## Brand Sphere original draft\n\n${tone} voice\n\n${theme || 'A clearer way to turn market signals into action'}\n\nAt Brand Sphere, we turn public market signals into focused decisions—so teams can spot movement early, understand what changed, and act with confidence.\n\nWhat signal are you watching this week?\n\n#BrandSphere #CompetitiveIntelligence\n\n---\nDrafted from observed public patterns, not copied text. Review claims, links, and brand fit before publishing.`)
+    toast.success('Original social draft created for review.')
+  }
+
+  const analyzeCreative = async () => {
+    if (!imageUrl.trim()) { toast.info('Add a public HTTPS image URL first.'); return }
+    if (!auth.currentUser) { toast.error('Sign in before analyzing a creative.'); return }
+    setVisionLoading(true)
+    try {
+      const workerUrl = import.meta.env.VITE_NEWS_WORKER_URL
+      const response = await fetch(`${workerUrl}/api/vision`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${await auth.currentUser.getIdToken()}` },
+        body: JSON.stringify({ imageUrl: imageUrl.trim(), context: `Brand voice: ${tone}. Analyze for a competitive intelligence workspace.` }),
+      })
+      const body = await response.json() as { result?: unknown; error?: string }
+      if (!response.ok) throw new Error(body.error || 'Vision analysis failed.')
+      setVisionResult(JSON.stringify(body.result, null, 2))
+      toast.success('Creative analyzed with the Brand Sphere vision engine.')
+    } catch (error) {
+      console.error('Vision analysis failed', error)
+      toast.error(error instanceof Error ? error.message : 'Vision analysis failed.')
+    } finally { setVisionLoading(false) }
+  }
 
   useEffect(() => {
     const state = location.state as { anchor?: string; prompt?: string } | null
@@ -199,6 +248,9 @@ export function StudioPage() {
             <label className="text-body-sm font-semibold">Brand voice<select value={tone} onChange={(event) => setTone(event.target.value)} className="mt-1 h-9 w-full rounded-control border border-border-light bg-white px-3 text-body-sm font-normal">{['Evidence-led', 'Conversational', 'Technical'].map((item) => <option key={item}>{item}</option>)}</select></label>
           </div>
           <Button disabled={!trends.length} onClick={generate}><Icon className="mr-1 text-[18px]">description</Icon>Create sourced outline</Button>
+          <div className="mt-4 flex flex-wrap gap-2"><Button variant="secondary" onClick={analyzePosts} disabled={!selectedPosts.length}><Icon className="mr-1 text-[18px]">analytics</Icon>Analyze competitor posts ({selectedPosts.length})</Button><Button variant="secondary" onClick={generateSocialDraft} disabled={!selectedPosts.length}><Icon className="mr-1 text-[18px]">auto_awesome</Icon>Generate original social draft</Button></div><p className="mt-2 text-body-sm text-slate">{selectedPosts.length ? `${selectedPosts.length} stored public posts are ready for AI analysis.` : 'No stored social posts yet. Refresh Instagram or another permitted social profile from Competitors first.'}</p>
+          {contentAnalysis && <label className="mt-5 block"><span className="mb-2 block font-mono text-label-sm uppercase text-slate">Content intelligence analysis</span><textarea aria-label="Content intelligence analysis" value={contentAnalysis} onChange={(event) => setContentAnalysis(event.target.value)} rows={12} className="w-full resize-y rounded-card border border-border-light bg-[#F8F7F4] p-3 font-mono text-body-sm leading-6 text-ink outline-none focus:border-primary" /></label>}
+          <div className="mt-5 rounded-card border border-border-light bg-[#F8F7F4] p-4"><p className="font-mono text-label-sm uppercase text-slate">Computer vision lab</p><p className="mt-1 text-body-sm text-slate">Analyze a permitted public creative. The result is descriptive and does not identify private people or infer sensitive traits.</p><Input aria-label="Public image URL" value={imageUrl} onChange={(event) => setImageUrl(event.target.value)} placeholder="https://example.com/public-image.jpg" className="mt-3" /><Button variant="secondary" className="mt-3" disabled={visionLoading} onClick={analyzeCreative}><Icon className="mr-1 text-[18px]">image_search</Icon>{visionLoading ? 'Analyzing…' : 'Analyze creative'}</Button>{visionResult && <textarea aria-label="Vision analysis result" value={visionResult} onChange={(event) => setVisionResult(event.target.value)} rows={10} className="mt-3 w-full resize-y rounded-card border border-border-light bg-white p-3 font-mono text-body-sm leading-6 outline-none" />}</div>
           <div className="my-5 border-t border-border" />
           {generated ? <label className="mt-4 block"><span className="mb-2 block font-mono text-label-sm uppercase text-slate">Brief outline</span><textarea aria-label="Draft content" value={generated} onChange={(event) => setGenerated(event.target.value)} rows={20} className="w-full resize-y rounded-card border border-border-light bg-white p-3 font-inter text-body-md leading-7 text-ink outline-none focus:border-primary" /></label> : <EmptyState icon="edit_document" title="No outline created" description="Choose a tracked topic with refreshed articles, add a brief, and create a source-linked outline." />}
         </div>
