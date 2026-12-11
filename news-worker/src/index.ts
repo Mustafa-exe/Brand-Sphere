@@ -523,6 +523,32 @@ async function searchHackerNews(query: string, timespan: string): Promise<Public
   return { source: 'Hacker News (Algolia)', fetchedAt: new Date().toISOString(), articles }
 }
 
+async function searchGoogleNews(query: string, timespan: string): Promise<PublicNewsResult> {
+  const url = new URL('https://news.google.com/rss/search')
+  url.search = new URLSearchParams({ q: query, hl: 'en-PK', gl: 'PK', ceid: 'PK:en' }).toString()
+  const response = await fetch(url, { signal: AbortSignal.timeout(20000) })
+  if (!response.ok) throw new Error(`Google News RSS returned ${response.status}.`)
+  const xml = await response.text()
+  const decode = (value: string) => value.replace(/<!\[CDATA\[|\]\]>/g, '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&#39;/g, "'").replace(/&quot;/g, '"').trim()
+  const days = Number.parseInt(timespan, 10)
+  const earliest = Date.now() - days * 24 * 60 * 60 * 1000
+  const articles = Array.from(xml.matchAll(/<item>([\s\S]*?)<\/item>/g)).flatMap((match) => {
+    const item = match[1]
+    const title = item.match(/<title>([\s\S]*?)<\/title>/)?.[1]
+    const link = item.match(/<link>([\s\S]*?)<\/link>/)?.[1]
+    const pubDate = item.match(/<pubDate>([\s\S]*?)<\/pubDate>/)?.[1]
+    if (!title || !link || !pubDate) return []
+    const published = new Date(decode(pubDate))
+    if (Number.isNaN(published.getTime()) || published.getTime() < earliest) return []
+    const cleanUrl = decode(link)
+    try {
+      const parsed = new URL(cleanUrl)
+      return [{ title: decode(title), url: cleanUrl, domain: parsed.hostname, publishedAt: published.toISOString(), language: 'en', sourceCountry: 'PK' }]
+    } catch { return [] }
+  })
+  return { source: 'Google News RSS (Pakistan)', fetchedAt: new Date().toISOString(), articles }
+}
+
 async function fallbackResponse(
   cacheKey: Request,
   origin: string,
@@ -691,7 +717,15 @@ export default {
         sourceCountry: article.sourcecountry || '',
       }]
     })
-    const result = { source: 'GDELT DOC 2.0', fetchedAt, articles }
+    let result = { source: 'GDELT DOC 2.0', fetchedAt, articles }
+    if (articles.length < 5) {
+      try {
+        const localNews = await searchGoogleNews(query, timespan)
+        const seen = new Set(articles.map((article) => article.url))
+        const merged = [...articles, ...localNews.articles.filter((article) => !seen.has(article.url))].slice(0, 100)
+        if (merged.length > articles.length) result = { source: articles.length ? 'GDELT DOC 2.0 + Google News RSS (Pakistan)' : localNews.source, fetchedAt, articles: merged }
+      } catch (error) { console.warn('Google News RSS enrichment failed', error) }
+    }
     await caches.default.put(cacheKey, new Response(JSON.stringify(result), {
       headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=900' },
     }))
