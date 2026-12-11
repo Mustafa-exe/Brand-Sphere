@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { addDoc, collection, deleteDoc, doc, updateDoc, writeBatch } from 'firebase/firestore'
 import { Badge, Button, Card, EmptyState, Input, Modal } from '@/components/ui'
@@ -6,8 +6,9 @@ import { toast } from '@/components/ui/Toast'
 import { useAuth } from '@/hooks'
 import { useWorkspaceCollection } from '@/hooks/useWorkspaceCollection'
 import { auth, db } from '@/lib/firebase'
-import type { NewsArticle, Report, SavedResearch, SocialPost, TrackedTrend, WorkspaceAlert } from '@/lib/workspaceData'
+import type { NewsArticle, Report, SavedResearch, SocialPost, TrackedCompetitor, TrackedTrend, WorkspaceAlert } from '@/lib/workspaceData'
 import { userStorageKey } from '@/lib/userStorage'
+import { refreshSocialProfile } from '@/lib/publicSocial'
 
 function useStoredState<T>(key: string, initialValue: T) {
   const [value, setValue] = useState<T>(() => {
@@ -154,6 +155,8 @@ export function StudioPage() {
   const { items: trends } = useWorkspaceCollection<TrackedTrend>('trends')
   const { items: articles } = useWorkspaceCollection<NewsArticle>('newsArticles')
   const { items: socialPosts } = useWorkspaceCollection<SocialPost>('socialPosts')
+  const { items: competitors, workspaceId: studioWorkspaceId } = useWorkspaceCollection<TrackedCompetitor>('competitors')
+  const autoFetchedRef = useRef(false)
   const [contentAnalysis, setContentAnalysis] = useStoredState('studio-content-analysis', '')
   const [imageUrl, setImageUrl] = useState('')
   const [visionResult, setVisionResult] = useState('')
@@ -181,6 +184,21 @@ export function StudioPage() {
     if (!mostEngagedPost?.mediaUrl) return
     setImageUrl((current) => current || mostEngagedPost.mediaUrl || '')
   }, [mostEngagedPost?.mediaUrl])
+
+  useEffect(() => {
+    if (!studioWorkspaceId || !competitors.length || autoFetchedRef.current) return
+    autoFetchedRef.current = true
+    void (async () => {
+      for (const competitor of competitors) {
+        for (const platform of ['instagram', 'facebook'] as const) {
+          const profile = competitor.socialProfiles?.[platform]
+          if (!profile) continue
+          try { await refreshSocialProfile(studioWorkspaceId, competitor.id, platform, profile) }
+          catch (error) { console.warn(`Automatic ${platform} refresh unavailable for ${competitor.name}`, error) }
+        }
+      }
+    })()
+  }, [competitors, studioWorkspaceId])
 
   const analyzePosts = async () => {
     if (!selectedPosts.length) { toast.info('Refresh a permitted social profile first to collect posts.'); return }
