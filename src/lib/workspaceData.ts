@@ -18,6 +18,7 @@ export interface SocialPost {
   postId: string
   text: string
   url: string
+  mediaUrl?: string
   publishedAt: string
   source: string
   likes?: number | null

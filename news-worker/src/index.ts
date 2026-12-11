@@ -36,6 +36,7 @@ interface MetaMedia {
   like_count?: number
   comments_count?: number
   view_count?: number
+  media_url?: string
 }
 
 interface MetaPagePost {
@@ -45,6 +46,7 @@ interface MetaPagePost {
   permalink_url?: string
   reactions?: { summary?: { total_count?: number } }
   comments?: { summary?: { total_count?: number } }
+  full_picture?: string
 }
 
 interface MetaGraphResponse {
@@ -212,7 +214,7 @@ async function searchInstagram(profile: string, env: Env): Promise<PublicSocialR
   const url = new URL(`${version}/${encodeURIComponent(env.META_IG_USER_ID)}`, metaGraphUrl)
   url.searchParams.set(
     'fields',
-    `business_discovery.username(${username}){name,username,media.limit(25){id,caption,permalink,timestamp,like_count,comments_count,view_count}}`,
+    `business_discovery.username(${username}){name,username,media.limit(25){id,caption,permalink,media_url,timestamp,like_count,comments_count,view_count}}`,
   )
   const payload = await fetchMetaJson(url, env.META_ACCESS_TOKEN)
   const account = payload.business_discovery
@@ -226,6 +228,7 @@ async function searchInstagram(profile: string, env: Env): Promise<PublicSocialR
       postId: media.id,
       text: media.caption || '',
       url,
+      ...(validHttpsUrl(media.media_url) ? { mediaUrl: validHttpsUrl(media.media_url) } : {}),
       publishedAt: publishedAt.toISOString(),
       ...(Number.isFinite(media.like_count) ? { likes: media.like_count } : {}),
       ...(Number.isFinite(media.comments_count) ? { comments: media.comments_count } : {}),
@@ -257,7 +260,7 @@ async function searchFacebook(profile: string, env: Env): Promise<PublicSocialRe
 
   const postsUrl = new URL(`${version}/${encodeURIComponent(account.id)}/feed`, metaGraphUrl)
   postsUrl.searchParams.set('limit', '25')
-  postsUrl.searchParams.set('fields', 'id,message,created_time,permalink_url,reactions.limit(0).summary(true),comments.limit(0).summary(true)')
+  postsUrl.searchParams.set('fields', 'id,message,created_time,permalink_url,full_picture,reactions.limit(0).summary(true),comments.limit(0).summary(true)')
   const payload = await fetchMetaJson(postsUrl, env.META_ACCESS_TOKEN)
   const posts = (payload.data || []).flatMap((post) => {
     const url = validHttpsUrl(post.permalink_url)
@@ -267,6 +270,7 @@ async function searchFacebook(profile: string, env: Env): Promise<PublicSocialRe
       postId: post.id,
       text: post.message || '',
       url,
+      ...(validHttpsUrl(post.full_picture) ? { mediaUrl: validHttpsUrl(post.full_picture) } : {}),
       publishedAt: publishedAt.toISOString(),
       ...(Number.isFinite(post.reactions?.summary?.total_count)
         ? { reactions: post.reactions?.summary?.total_count }
