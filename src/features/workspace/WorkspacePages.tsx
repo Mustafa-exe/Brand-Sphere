@@ -158,6 +158,8 @@ export function StudioPage() {
   const [imageUrl, setImageUrl] = useState('')
   const [visionResult, setVisionResult] = useState('')
   const [visionLoading, setVisionLoading] = useState(false)
+  const [generatedImage, setGeneratedImage] = useState('')
+  const [imageGenerating, setImageGenerating] = useState(false)
   const location = useLocation()
   const navigate = useNavigate()
   const selectedTrend = trends.find((trend) => trend.id === anchor || trend.title === anchor) || trends[0]
@@ -210,6 +212,20 @@ export function StudioPage() {
     } finally { setVisionLoading(false) }
   }
 
+  const generateImagePost = async () => {
+    if (!contentAnalysis && !prompt.trim()) { toast.info('Analyze competitor posts or add a brief first.'); return }
+    if (!auth.currentUser) { toast.error('Sign in before generating a creative.'); return }
+    setImageGenerating(true)
+    try {
+      const response = await fetch(`${import.meta.env.VITE_NEWS_WORKER_URL}/api/generate-image`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${await auth.currentUser.getIdToken()}` }, body: JSON.stringify({ voice: tone, brief: contentAnalysis || prompt }) })
+      if (!response.ok) { const body = await response.json() as { error?: string }; throw new Error(body.error || 'Image generation failed.') }
+      const blob = await response.blob()
+      setGeneratedImage((current) => { if (current) URL.revokeObjectURL(current); return URL.createObjectURL(blob) })
+      toast.success('Original image post generated in Brand Sphere.')
+    } catch (error) { console.error('Image generation failed', error); toast.error(error instanceof Error ? error.message : 'Image generation failed.') }
+    finally { setImageGenerating(false) }
+  }
+
   useEffect(() => {
     const state = location.state as { anchor?: string; prompt?: string } | null
     if (state?.anchor) setAnchor(state.anchor)
@@ -250,7 +266,7 @@ export function StudioPage() {
           <Button disabled={!trends.length} onClick={generate}><Icon className="mr-1 text-[18px]">description</Icon>Create sourced outline</Button>
           <div className="mt-4 flex flex-wrap gap-2"><Button variant="secondary" onClick={analyzePosts} disabled={!selectedPosts.length}><Icon className="mr-1 text-[18px]">analytics</Icon>Analyze competitor posts ({selectedPosts.length})</Button><Button variant="secondary" onClick={generateSocialDraft} disabled={!selectedPosts.length}><Icon className="mr-1 text-[18px]">auto_awesome</Icon>Generate original social draft</Button></div><p className="mt-2 text-body-sm text-slate">{selectedPosts.length ? `${selectedPosts.length} stored public posts are ready for AI analysis.` : 'No stored social posts yet. Refresh Instagram or another permitted social profile from Competitors first.'}</p>
           {contentAnalysis && <label className="mt-5 block"><span className="mb-2 block font-mono text-label-sm uppercase text-slate">Content intelligence analysis</span><textarea aria-label="Content intelligence analysis" value={contentAnalysis} onChange={(event) => setContentAnalysis(event.target.value)} rows={12} className="w-full resize-y rounded-card border border-border-light bg-[#F8F7F4] p-3 font-mono text-body-sm leading-6 text-ink outline-none focus:border-primary" /></label>}
-          <div className="mt-5 rounded-card border border-border-light bg-[#F8F7F4] p-4"><p className="font-mono text-label-sm uppercase text-slate">Computer vision lab</p><p className="mt-1 text-body-sm text-slate">Analyze a permitted public creative. The result is descriptive and does not identify private people or infer sensitive traits.</p><Input aria-label="Public image URL" value={imageUrl} onChange={(event) => setImageUrl(event.target.value)} placeholder="https://example.com/public-image.jpg" className="mt-3" /><Button variant="secondary" className="mt-3" disabled={visionLoading} onClick={analyzeCreative}><Icon className="mr-1 text-[18px]">image_search</Icon>{visionLoading ? 'Analyzing…' : 'Analyze creative'}</Button>{visionResult && <textarea aria-label="Vision analysis result" value={visionResult} onChange={(event) => setVisionResult(event.target.value)} rows={10} className="mt-3 w-full resize-y rounded-card border border-border-light bg-white p-3 font-mono text-body-sm leading-6 outline-none" />}</div>
+          <div className="mt-5 rounded-card border border-border-light bg-[#F8F7F4] p-4"><p className="font-mono text-label-sm uppercase text-slate">Computer vision + image post lab</p><p className="mt-1 text-body-sm text-slate">Analyze a permitted public creative, then generate an original image post inside Brand Sphere.</p><Input aria-label="Public image URL" value={imageUrl} onChange={(event) => setImageUrl(event.target.value)} placeholder="https://example.com/public-image.jpg" className="mt-3" /><div className="mt-3 flex flex-wrap gap-2"><Button variant="secondary" disabled={visionLoading} onClick={analyzeCreative}><Icon className="mr-1 text-[18px]">image_search</Icon>{visionLoading ? 'Analyzing…' : 'Analyze creative'}</Button><Button variant="secondary" disabled={imageGenerating} onClick={generateImagePost}><Icon className="mr-1 text-[18px]">image</Icon>{imageGenerating ? 'Generating…' : 'Generate image post'}</Button></div>{visionResult && <textarea aria-label="Vision analysis result" value={visionResult} onChange={(event) => setVisionResult(event.target.value)} rows={10} className="mt-3 w-full resize-y rounded-card border border-border-light bg-white p-3 font-mono text-body-sm leading-6 outline-none" />}{generatedImage && <img src={generatedImage} alt="Generated Brand Sphere social draft" className="mt-4 w-full rounded-card border border-border" />}</div>
           <div className="my-5 border-t border-border" />
           {generated ? <label className="mt-4 block"><span className="mb-2 block font-mono text-label-sm uppercase text-slate">Brief outline</span><textarea aria-label="Draft content" value={generated} onChange={(event) => setGenerated(event.target.value)} rows={20} className="w-full resize-y rounded-card border border-border-light bg-white p-3 font-inter text-body-md leading-7 text-ink outline-none focus:border-primary" /></label> : <EmptyState icon="edit_document" title="No outline created" description="Choose a tracked topic with refreshed articles, add a brief, and create a source-linked outline." />}
         </div>

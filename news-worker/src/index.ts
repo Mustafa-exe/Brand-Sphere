@@ -147,6 +147,25 @@ async function analyzePosts(request: Request, env: Env, origin: string): Promise
   return jsonResponse({ analyzedAt: new Date().toISOString(), sampleSize: posts.length, result }, 200, origin)
 }
 
+async function generateImagePost(request: Request, env: Env, origin: string): Promise<Response> {
+  if (!env.AI) return jsonResponse({ error: 'Image generation is not enabled for this Worker.' }, 503, origin)
+  const today = new Date().toISOString().slice(0, 10)
+  const limit = Math.max(1, Math.min(10, Number(env.AI_DAILY_LIMIT || 10)))
+  const counterKey = `image:${today}`
+  const storedCalls = env.VISION_LIMITS ? Number(await env.VISION_LIMITS.get(counterKey) || 0) : 0
+  if (storedCalls >= limit) return jsonResponse({ error: 'Daily image-generation limit reached. Try again tomorrow.' }, 429, origin, { 'Retry-After': '86400' })
+  let body: { brief?: string; voice?: string }
+  try { body = await request.json() as typeof body } catch { return jsonResponse({ error: 'Send a JSON body with a brief.' }, 400, origin) }
+  const brief = (body.brief || '').trim().slice(0, 1800)
+  if (!brief) return jsonResponse({ error: 'Analyze competitor posts or provide a brief first.' }, 400, origin)
+  if (env.VISION_LIMITS) await env.VISION_LIMITS.put(counterKey, String(storedCalls + 1), { expirationTtl: 172800 })
+  const result = await env.AI.run('@cf/black-forest-labs/flux-1-schnell', {
+    prompt: `Create an original square B2B social-media creative for Brand Sphere. Use these evidence-based content patterns as inspiration, but do not copy competitor wording, logos, layouts, or assets. Brand voice: ${body.voice || 'evidence-led'}. Brief: ${brief}. No people, no competitor names, no watermark, no fake metrics, clean navy and cobalt palette, strong visual hierarchy, premium SaaS editorial style.`,
+    num_steps: 4,
+  })
+  return new Response(result as BodyInit, { status: 200, headers: { 'Content-Type': 'image/png', 'Access-Control-Allow-Origin': origin, 'Cache-Control': 'no-store' } })
+}
+
 function validHttpsUrl(value: string | undefined): string | null {
   if (!value) return null
   try {
@@ -559,6 +578,10 @@ export default {
     if (requestUrl.pathname === '/api/analyze-posts') {
       if (request.method !== 'POST') return jsonResponse({ error: 'Use POST for post analysis.' }, 405, origin)
       return analyzePosts(request, env, origin)
+    }
+    if (requestUrl.pathname === '/api/generate-image') {
+      if (request.method !== 'POST') return jsonResponse({ error: 'Use POST for image generation.' }, 405, origin)
+      return generateImagePost(request, env, origin)
     }
     if (requestUrl.pathname !== '/api/news') {
       return jsonResponse({ error: 'Endpoint not found.' }, 404, origin)
