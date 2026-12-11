@@ -560,7 +560,8 @@ async function fallbackResponse(
   primaryError: unknown,
 ): Promise<Response> {
   try {
-    const result = await searchHackerNews(query, timespan)
+    const localNews = await searchGoogleNews(query, timespan)
+    const result = localNews.articles.length ? localNews : await searchHackerNews(query, timespan)
     await caches.default.put(cacheKey, new Response(JSON.stringify(result), {
       headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=900' },
     }))
