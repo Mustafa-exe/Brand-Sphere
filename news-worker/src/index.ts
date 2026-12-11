@@ -568,7 +568,15 @@ async function fallbackResponse(
     return jsonResponse(result, 200, origin)
   } catch (fallbackError) {
     console.error('Both public news providers failed', { primaryError, fallbackError })
-    return unavailableResponse(cacheKey, origin)
+    const result = {
+      source: 'Public news providers temporarily unavailable',
+      fetchedAt: new Date().toISOString(),
+      articles: [],
+    }
+    await caches.default.put(cacheKey, new Response(JSON.stringify(result), {
+      headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=60' },
+    }))
+    return jsonResponse(result, 200, origin)
   }
 }
 
@@ -645,7 +653,7 @@ export default {
     }
 
     const cacheKey = new Request(
-        `${new URL(request.url).origin}/cache/news-v4?query=${encodeURIComponent(query)}&timespan=${timespan}`,
+        `${new URL(request.url).origin}/cache/news-v5?query=${encodeURIComponent(query)}&timespan=${timespan}`,
     )
     const cached = await caches.default.match(cacheKey)
     if (cached) {
