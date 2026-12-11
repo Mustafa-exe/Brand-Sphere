@@ -524,8 +524,9 @@ async function searchHackerNews(query: string, timespan: string): Promise<Public
 }
 
 async function searchGoogleNews(query: string, timespan: string): Promise<PublicNewsResult> {
+  const localQuery = query.replace(/\s+OR\s+domain:[^\s]+/i, '').replace(/["()]/g, ' ').replace(/\s+/g, ' ').trim()
   const url = new URL('https://news.google.com/rss/search')
-  url.search = new URLSearchParams({ q: query, hl: 'en-PK', gl: 'PK', ceid: 'PK:en' }).toString()
+  url.search = new URLSearchParams({ q: localQuery || query, hl: 'en-PK', gl: 'PK', ceid: 'PK:en' }).toString()
   const response = await fetch(url, { signal: AbortSignal.timeout(20000) })
   if (!response.ok) throw new Error(`Google News RSS returned ${response.status}.`)
   const xml = await response.text()
