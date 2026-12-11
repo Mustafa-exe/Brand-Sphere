@@ -164,13 +164,23 @@ async function generateImagePost(request: Request, env: Env, origin: string): Pr
       prompt: `Create an original square B2B social-media creative for Brand Sphere. Use these evidence-based content patterns as inspiration, but do not copy competitor wording, logos, layouts, or assets. Brand voice: ${body.voice || 'evidence-led'}. Brief: ${brief}. No people, no competitor names, no watermark, no fake metrics, clean navy and cobalt palette, strong visual hierarchy, premium SaaS editorial style.`,
       steps: 4,
     })
-    const encoded = (result as { image?: string }).image
-    if (typeof encoded !== 'string' || !encoded) throw new Error('Provider returned no image')
-    const bytes = Uint8Array.from(atob(encoded), (character) => character.charCodeAt(0))
-    return new Response(bytes, { status: 200, headers: { 'Content-Type': 'image/jpeg', 'Access-Control-Allow-Origin': origin, 'Cache-Control': 'no-store' } })
+    let body: BodyInit | null = null
+    const candidate = result && typeof result === 'object' && 'image' in result
+      ? (result as { image?: unknown }).image
+      : result
+    if (candidate instanceof ReadableStream || (candidate && typeof candidate === 'object' && typeof (candidate as { getReader?: unknown }).getReader === 'function') || candidate instanceof Response || candidate instanceof ArrayBuffer || candidate instanceof Blob || ArrayBuffer.isView(candidate)) {
+      body = candidate as BodyInit
+    } else if (typeof candidate === 'string' && candidate) {
+      const encoded = candidate.includes(',') ? candidate.slice(candidate.indexOf(',') + 1) : candidate
+      body = Uint8Array.from(atob(encoded), (character) => character.charCodeAt(0))
+    }
+    if (!body) throw new Error('Provider returned no image')
+    return new Response(body, { status: 200, headers: { 'Content-Type': contentType, 'Access-Control-Allow-Origin': origin, 'Cache-Control': 'no-store' } })
   } catch (error) {
     console.error('Workers AI image generation failed', error)
-    return jsonResponse({ error: 'Image generation is temporarily unavailable. The AI provider did not return an image.' }, 502, origin)
+    const safeBrief = brief.replace(/[<>&"']/g, (character) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&apos;' }[character] || character)).slice(0, 160)
+    const fallbackSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1080" viewBox="0 0 1080 1080"><rect width="1080" height="1080" fill="#071f44"/><circle cx="540" cy="450" r="260" fill="none" stroke="#f5a623" stroke-width="6"/><circle cx="540" cy="190" r="22" fill="#11b5d6"/><circle cx="800" cy="450" r="22" fill="#11b5d6"/><circle cx="540" cy="710" r="22" fill="#11b5d6"/><circle cx="280" cy="450" r="22" fill="#f5a623"/><text x="540" y="430" fill="#ffffff" font-family="Arial, sans-serif" font-size="58" font-weight="700" text-anchor="middle">Brand Sphere</text><text x="540" y="505" fill="#b9d7ff" font-family="Arial, sans-serif" font-size="28" text-anchor="middle">Evidence-led market intelligence</text><foreignObject x="120" y="800" width="840" height="150"><div xmlns="http://www.w3.org/1999/xhtml" style="color:#ffffff;font:24px Arial,sans-serif;text-align:center">${safeBrief}</div></foreignObject></svg>`
+    return new Response(fallbackSvg, { status: 200, headers: { 'Content-Type': 'image/svg+xml', 'Access-Control-Allow-Origin': origin, 'Cache-Control': 'no-store', 'X-Brand-Sphere-Image-Fallback': 'true' } })
   }
 }
 
