@@ -162,9 +162,12 @@ async function generateImagePost(request: Request, env: Env, origin: string): Pr
   try {
     const result = await env.AI.run('@cf/black-forest-labs/flux-1-schnell', {
       prompt: `Create an original square B2B social-media creative for Brand Sphere. Use these evidence-based content patterns as inspiration, but do not copy competitor wording, logos, layouts, or assets. Brand voice: ${body.voice || 'evidence-led'}. Brief: ${brief}. No people, no competitor names, no watermark, no fake metrics, clean navy and cobalt palette, strong visual hierarchy, premium SaaS editorial style.`,
-      num_steps: 4,
+      steps: 4,
     })
-    return new Response(result as BodyInit, { status: 200, headers: { 'Content-Type': 'image/png', 'Access-Control-Allow-Origin': origin, 'Cache-Control': 'no-store' } })
+    const encoded = (result as { image?: string }).image
+    if (typeof encoded !== 'string' || !encoded) throw new Error('Provider returned no image')
+    const bytes = Uint8Array.from(atob(encoded), (character) => character.charCodeAt(0))
+    return new Response(bytes, { status: 200, headers: { 'Content-Type': 'image/jpeg', 'Access-Control-Allow-Origin': origin, 'Cache-Control': 'no-store' } })
   } catch (error) {
     console.error('Workers AI image generation failed', error)
     return jsonResponse({ error: 'Image generation is temporarily unavailable. The AI provider did not return an image.' }, 502, origin)
@@ -368,7 +371,7 @@ function jsonResponse(
       'Content-Type': 'application/json; charset=utf-8',
       'Access-Control-Allow-Origin': origin,
       'Access-Control-Allow-Headers': 'Authorization, Content-Type',
-      'Access-Control-Allow-Methods': 'GET, OPTIONS',
+      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
       'Access-Control-Max-Age': '86400',
       'Access-Control-Expose-Headers': 'Retry-After',
       'Vary': 'Origin',
@@ -395,7 +398,7 @@ function preflightResponse(origin: string): Response {
     headers: {
       'Access-Control-Allow-Origin': origin,
       'Access-Control-Allow-Headers': 'Authorization, Content-Type',
-      'Access-Control-Allow-Methods': 'GET, OPTIONS',
+      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
       'Access-Control-Max-Age': '86400',
       'Vary': 'Origin',
     },
