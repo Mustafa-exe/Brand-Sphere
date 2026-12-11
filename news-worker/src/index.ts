@@ -645,7 +645,7 @@ export default {
     }
 
     const cacheKey = new Request(
-        `${new URL(request.url).origin}/cache/news-v3?query=${encodeURIComponent(query)}&timespan=${timespan}`,
+        `${new URL(request.url).origin}/cache/news-v4?query=${encodeURIComponent(query)}&timespan=${timespan}`,
     )
     const cached = await caches.default.match(cacheKey)
     if (cached) {
