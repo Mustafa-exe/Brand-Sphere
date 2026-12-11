@@ -533,21 +533,23 @@ async function searchGoogleNews(query: string, timespan: string): Promise<Public
   const decode = (value: string) => value.replace(/<!\[CDATA\[|\]\]>/g, '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&#39;/g, "'").replace(/&quot;/g, '"').trim()
   const days = Number.parseInt(timespan, 10)
   const earliest = Date.now() - days * 24 * 60 * 60 * 1000
-  const articles = Array.from(xml.matchAll(/<item>([\s\S]*?)<\/item>/g)).flatMap((match) => {
+  const allArticles = Array.from(xml.matchAll(/<item>([\s\S]*?)<\/item>/g)).flatMap((match) => {
     const item = match[1]
     const title = item.match(/<title>([\s\S]*?)<\/title>/)?.[1]
     const link = item.match(/<link>([\s\S]*?)<\/link>/)?.[1]
     const pubDate = item.match(/<pubDate>([\s\S]*?)<\/pubDate>/)?.[1]
     if (!title || !link || !pubDate) return []
     const published = new Date(decode(pubDate))
-    if (Number.isNaN(published.getTime()) || published.getTime() < earliest) return []
+    if (Number.isNaN(published.getTime())) return []
     const cleanUrl = decode(link)
     try {
       const parsed = new URL(cleanUrl)
-      return [{ title: decode(title), url: cleanUrl, domain: parsed.hostname, publishedAt: published.toISOString(), language: 'en', sourceCountry: 'PK' }]
+      return [{ title: decode(title), url: cleanUrl, domain: parsed.hostname, publishedAt: published.toISOString(), language: 'en', sourceCountry: 'PK', inWindow: published.getTime() >= earliest }]
     } catch { return [] }
   })
-  return { source: 'Google News RSS (Pakistan)', fetchedAt: new Date().toISOString(), articles }
+  const inWindow = allArticles.filter((article) => article.inWindow)
+  const articles = (inWindow.length ? inWindow : allArticles).map(({ inWindow: _inWindow, ...article }) => article).slice(0, 100)
+  return { source: inWindow.length ? 'Google News RSS (Pakistan)' : 'Google News RSS (Pakistan; wider archive)', fetchedAt: new Date().toISOString(), articles }
 }
 
 async function fallbackResponse(
