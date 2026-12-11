@@ -23,6 +23,7 @@ import { db } from '@/lib/firebase'
 import { normalizeDomain } from '@/lib/domain'
 import { PublicNewsError, savePublicNews, searchPublicNews } from '@/lib/publicNews'
 import { refreshSocialProfile } from '@/lib/publicSocial'
+import CompetitorResearch from '@/components/layout/CompetitorResearch'
 import { saveResearchItem } from '@/lib/research'
 import { normalizeSocialProfile, type SocialPlatform, type SocialProfiles } from '@/lib/socialProfiles'
 import type { NewsArticle, SavedResearch, SocialPost, TrackedCompetitor, TrackedTrend } from '@/lib/workspaceData'
@@ -547,6 +548,7 @@ export function CompetitorsPage() {
         <Card className="p-4"><p className="font-mono text-label-sm uppercase text-slate">Retrieved articles</p><p className="mt-2 font-mono text-data-metric">{totalArticles}</p></Card>
         <Card className="col-span-2 p-4 xl:col-span-1"><p className="font-mono text-label-sm uppercase text-slate">Distinct publishers</p><p className="mt-2 font-mono text-data-metric">{uniqueSources}</p></Card>
       </div>
+      <CompetitorResearch competitors={competitors} />
       {error && <Card className="mb-4 border-alert text-body-sm text-alert">Workspace competitors could not be loaded. Check your connection and access.</Card>}
       <div className="grid min-w-0 grid-cols-1 gap-5">
         <Card className="overflow-hidden p-0">

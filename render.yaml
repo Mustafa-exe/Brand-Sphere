@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: brand-sphere-agent-reach
+    runtime: docker
+    plan: free
+    dockerContext: ./agent-reach-service
+    dockerfilePath: ./agent-reach-service/Dockerfile
+    healthCheckPath: /health
+    envVars:
+      - key: REACH_SERVICE_TOKEN
+        generateValue: true

@@ -37,3 +37,9 @@ ui-debug.log
 .env
 .env.*
 !.env.example
+
+# Python service runtime and local credentials
+.venv/
+__pycache__/
+*.pyc
+.agent-reach/

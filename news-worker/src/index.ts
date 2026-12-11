@@ -1,7 +1,10 @@
 import { createRemoteJWKSet, jwtVerify } from 'jose'
 import { discoverBusiness } from './businessDiscovery'
+import { agentReach } from './agentReach'
 
 interface Env {
+  REACH_SERVICE_URL?: string
+  REACH_SERVICE_TOKEN?: string
   FIREBASE_PROJECT_ID: string
   ALLOWED_ORIGINS: string
   META_ACCESS_TOKEN?: string
@@ -652,6 +655,10 @@ export default {
       } catch (error) {
         return jsonResponse({ error: error instanceof Error ? error.message : 'Business discovery failed.' }, 502, origin)
       }
+    }
+    if (requestUrl.pathname === '/api/agent-reach') {
+      const result = await agentReach(request, env)
+      return jsonResponse(result.body, result.status, origin)
     }
     if (requestUrl.pathname === '/api/social') {
       if (request.method !== 'GET') return jsonResponse({ error: 'Method not allowed' }, 405, origin)
