@@ -1,4 +1,5 @@
 import { createRemoteJWKSet, jwtVerify } from 'jose'
+import { discoverBusiness } from './businessDiscovery'
 
 interface Env {
   FIREBASE_PROJECT_ID: string
@@ -623,6 +624,35 @@ export default {
       return jsonResponse({ error: 'Sign in to use public monitoring.' }, 401, origin)
     }
 
+    if (requestUrl.pathname === '/api/discover-business') {
+      if (request.method !== 'GET') return jsonResponse({ error: 'Use GET for business discovery.' }, 405, origin)
+      try {
+        const business = await discoverBusiness((requestUrl.searchParams.get('domain') || '').toLowerCase())
+        const competitors = []
+        if (env.AI) {
+          if (!env.VISION_LIMITS) return jsonResponse({ error: 'Discovery usage limits are unavailable.' }, 503, origin)
+          const key = `discovery:${new Date().toISOString().slice(0, 10)}`
+          const used = Number(await env.VISION_LIMITS.get(key) || 0)
+          if (used >= 5) return jsonResponse({ error: 'Daily discovery limit reached.' }, 429, origin)
+          await env.VISION_LIMITS.put(key, String(used + 1), { expirationTtl: 172800 })
+          const suggestion = await env.AI.run('@cf/meta/llama-3.2-3b-instruct', {
+            prompt: `Suggest up to 5 competing business website domains for this business. Return ONLY a JSON array of domain strings. Prefer matching geography and services. Return [] if uncertain. Business evidence: ${JSON.stringify(business)}`,
+            max_tokens: 200,
+          }) as { response?: string }
+          const match = suggestion.response?.match(/\[[\s\S]*?\]/)
+          const candidates: unknown = match ? JSON.parse(match[0]) : []
+          if (Array.isArray(candidates)) {
+            for (const domain of [...new Set(candidates)].slice(0, 5)) {
+              if (typeof domain !== 'string' || domain === business.domain) continue
+              try { competitors.push(await discoverBusiness(domain)) } catch { /* Unreachable suggestions are excluded. */ }
+            }
+          }
+        }
+        return jsonResponse({ ...business, competitors }, 200, origin)
+      } catch (error) {
+        return jsonResponse({ error: error instanceof Error ? error.message : 'Business discovery failed.' }, 502, origin)
+      }
+    }
     if (requestUrl.pathname === '/api/social') {
       if (request.method !== 'GET') return jsonResponse({ error: 'Method not allowed' }, 405, origin)
       return fetchPublicSocial(request, env, origin)

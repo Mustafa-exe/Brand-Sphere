@@ -2,6 +2,7 @@ import { ReactNode, useState } from 'react'
 import Sidebar from './Sidebar'
 import Topbar from './Topbar'
 import SearchPalette from './SearchPalette'
+import AutomaticDiscovery from './AutomaticDiscovery'
 
 interface AppShellProps {
   children: ReactNode
@@ -17,6 +18,7 @@ export default function AppShell({ children }: AppShellProps) {
       <div className="md:pl-16 xl:pl-[232px]">
         <Topbar onMenuClick={() => setMobileOpen(true)} />
         <main className="min-h-screen w-full bg-background px-4 py-5 pt-20 sm:px-6 md:pt-20">
+          <AutomaticDiscovery />
           {children}
         </main>
       </div>
