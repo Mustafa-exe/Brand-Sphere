@@ -21,6 +21,7 @@ export class PublicNewsError extends Error {
 
 const workerUrl = import.meta.env.VITE_NEWS_WORKER_URL ||
   (import.meta.env.DEV ? 'http://127.0.0.1:8787' : '')
+const workerFallbackUrl = 'https://brand-sphere-news.brand-sphere-news-worker.workers.dev'
 
 export async function searchPublicNews(query: string, timespan = '30d'): Promise<PublicNewsResponse> {
   const user = auth.currentUser
@@ -29,12 +30,19 @@ export async function searchPublicNews(query: string, timespan = '30d'): Promise
     throw new Error('Public news refresh is not configured for this deployment.')
   }
 
-  const endpoint = new URL('/api/news', workerUrl)
-  endpoint.searchParams.set('query', query)
-  endpoint.searchParams.set('timespan', timespan)
-  const response = await fetch(endpoint, {
-    headers: { Authorization: `Bearer ${await user.getIdToken()}` },
-  })
+  const urls = [workerUrl, workerUrl === workerFallbackUrl ? '' : workerFallbackUrl].filter(Boolean)
+  let response: Response | undefined
+  let lastError: unknown
+  for (const baseUrl of urls) {
+    const endpoint = new URL('/api/news', baseUrl)
+    endpoint.searchParams.set('query', query)
+    endpoint.searchParams.set('timespan', timespan)
+    try {
+      response = await fetch(endpoint, { headers: { Authorization: `Bearer ${await user.getIdToken()}` } })
+      break
+    } catch (error) { lastError = error }
+  }
+  if (!response) throw lastError instanceof Error ? lastError : new Error('The public news relay could not be reached.')
   let result: PublicNewsResponse | { error?: string }
   try {
     result = await response.json() as PublicNewsResponse | { error?: string }

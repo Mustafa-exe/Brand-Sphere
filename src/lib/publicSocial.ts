@@ -20,6 +20,7 @@ export class PublicSocialError extends Error {
 
 const workerUrl = import.meta.env.VITE_NEWS_WORKER_URL ||
   (import.meta.env.DEV ? 'http://127.0.0.1:8787' : '')
+const workerFallbackUrl = 'https://brand-sphere-news.brand-sphere-news-worker.workers.dev'
 
 async function socialPostId(competitorId: string, platform: string, profileUrl: string, postId: string): Promise<string> {
   const value = `${competitorId}:${platform}:${profileUrl}:${postId}`
@@ -41,12 +42,19 @@ export async function refreshSocialProfile(
   const normalizedProfile = normalizeSocialProfile(profileUrl, platform)
   if (!normalizedProfile) throw new Error(`Enter a valid ${platform} profile URL.`)
 
-  const endpoint = new URL('/api/social', workerUrl)
-  endpoint.searchParams.set('platform', platform)
-  endpoint.searchParams.set('profile', normalizedProfile)
-  const response = await fetch(endpoint, {
-    headers: { Authorization: `Bearer ${await user.getIdToken()}` },
-  })
+  const urls = [workerUrl, workerUrl === workerFallbackUrl ? '' : workerFallbackUrl].filter(Boolean)
+  let response: Response | undefined
+  let lastError: unknown
+  for (const baseUrl of urls) {
+    const endpoint = new URL('/api/social', baseUrl)
+    endpoint.searchParams.set('platform', platform)
+    endpoint.searchParams.set('profile', normalizedProfile)
+    try {
+      response = await fetch(endpoint, { headers: { Authorization: `Bearer ${await user.getIdToken()}` } })
+      break
+    } catch (error) { lastError = error }
+  }
+  if (!response) throw lastError instanceof Error ? lastError : new Error('The social relay could not be reached.')
 
   let result: PublicSocialResponse | { error?: string }
   try {
