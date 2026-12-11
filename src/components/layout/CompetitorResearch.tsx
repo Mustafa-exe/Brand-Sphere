@@ -28,11 +28,18 @@ export default function CompetitorResearch({ competitors }: { competitors: Track
     let stopped = false
     const controller = new AbortController()
     const endpoint = new URL('/api/agent-reach', import.meta.env.VITE_NEWS_WORKER_URL || 'https://api.brandspehere.tech')
+    async function fetchResearch(options: RequestInit) {
+      try { return await fetch(endpoint, options) }
+      catch (error) {
+        if (controller.signal.aborted || endpoint.hostname === 'brand-sphere-news.brand-sphere-news-worker.workers.dev') throw error
+        return fetch('https://brand-sphere-news.brand-sphere-news-worker.workers.dev/api/agent-reach', options)
+      }
+    }
     async function run() {
       const token = await auth.currentUser?.getIdToken()
       if (!token) return
       const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }
-      const response = await fetch(endpoint, { headers, signal: controller.signal })
+      const response = await fetchResearch({ headers, signal: controller.signal })
       if (!response.ok) throw new Error('Public research availability could not be checked.')
       const availability = await response.json() as { configured?: boolean }
       if (stopped) return
@@ -53,7 +60,7 @@ export default function CompetitorResearch({ competitors }: { competitors: Track
         if (previous?.profileUrl === target.url && Date.now() - Date.parse(previous.checkedAt || '') < 86400000) continue
         const checkedAt = new Date().toISOString()
         try {
-          const result = await fetch(endpoint, { method: 'POST', headers, body: JSON.stringify({ url: target.url }), signal: controller.signal })
+          const result = await fetchResearch({ method: 'POST', headers, body: JSON.stringify({ url: target.url }), signal: controller.signal })
           const payload = await result.json()
           if (!result.ok) throw new Error(payload.error || 'This public source is unavailable.')
           if (!Array.isArray(payload.items)) throw new Error('Public research returned an invalid response.')
@@ -69,7 +76,7 @@ export default function CompetitorResearch({ competitors }: { competitors: Track
       }
       if (!stopped && targets.length) setStatus('Public research checked. Source errors are shown below; saved evidence is retained.')
     }
-    void run().catch(error => { if (!stopped) setStatus(error instanceof Error ? error.message : 'Public research unavailable.') })
+    void run().catch(error => { if (!stopped) setStatus(error instanceof TypeError ? 'Public research could not connect to the server. Saved evidence is unchanged.' : error instanceof Error ? error.message : 'Public research unavailable.') })
     return () => { stopped = true; controller.abort() }
   }, [workspaceId, profiles, userData?.role])
 
