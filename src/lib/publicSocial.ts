@@ -8,7 +8,7 @@ interface PublicSocialResponse {
   source: string
   fetchedAt: string
   accountName?: string
-  posts: Array<Pick<SocialPost, 'postId' | 'text' | 'url' | 'publishedAt' | 'likes' | 'reactions' | 'comments' | 'views'>>
+  posts: Array<Pick<SocialPost, 'postId' | 'text' | 'url' | 'publishedAt' | 'likes' | 'reactions' | 'comments' | 'views' | 'mediaUrl'>>
 }
 
 export class PublicSocialError extends Error {
