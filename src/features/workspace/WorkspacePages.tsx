@@ -69,7 +69,7 @@ function formatModelAnalysis(value: unknown): string {
 }
 
 function createBrandSphereDraft(tone: string): string {
-  return `## Brand Sphere original draft\n\n${tone} voice\n\nSpot the signal before it becomes noise\n\nYour market is already telling a story. Brand Sphere brings public news, competitor activity, and visible content signals into one clear view—so your team can see what changed, decide what matters, and move with confidence.\n\nWhat is the one signal your team should act on this week?\n\n#BrandSphere #CompetitiveIntelligence #MarketSignals\n\n---\nDrafted from observed public patterns, not copied text. Review claims, links, and brand fit before publishing.`
+  return `Brand Sphere original draft\n\n${tone} voice\n\nSpot the signal before it becomes noise\n\nYour market is already telling a story. Brand Sphere brings public news, competitor activity, and visible content signals into one clear view—so your team can see what changed, decide what matters, and move with confidence.\n\nWhat is the one signal your team should act on this week?\n\n#BrandSphere #CompetitiveIntelligence #MarketSignals\n\nDrafted from observed public patterns, not copied text. Review claims, links, and brand fit before publishing.`
 }
 
 function PageHeading({ eyebrow, title, description, actions }: {
@@ -222,8 +222,9 @@ export function StudioPage() {
   }, [contentAnalysis, setContentAnalysis])
 
   useEffect(() => {
-    if (generated && /One is nurturing champions|At Brand Sphere, we turn public market signals/i.test(generated)) {
-      setGenerated(createBrandSphereDraft(tone))
+    if (generated && (/One is nurturing champions|At Brand Sphere, we turn public market signals|^##\s|^---\s*$/im.test(generated))) {
+      const cleaned = generated.replace(/^##\s*/gm, '').replace(/^---\s*$/gm, '').trim()
+      setGenerated(cleaned.includes('One is nurturing champions') || cleaned.includes('At Brand Sphere, we turn public market signals') ? createBrandSphereDraft(tone) : cleaned)
     }
   }, [generated, setGenerated, tone])
 
