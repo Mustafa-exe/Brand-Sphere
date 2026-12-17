@@ -68,6 +68,10 @@ function formatModelAnalysis(value: unknown): string {
   return nested
 }
 
+function createBrandSphereDraft(tone: string): string {
+  return `## Brand Sphere original draft\n\n${tone} voice\n\nSpot the signal before it becomes noise\n\nYour market is already telling a story. Brand Sphere brings public news, competitor activity, and visible content signals into one clear view—so your team can see what changed, decide what matters, and move with confidence.\n\nWhat is the one signal your team should act on this week?\n\n#BrandSphere #CompetitiveIntelligence #MarketSignals\n\n---\nDrafted from observed public patterns, not copied text. Review claims, links, and brand fit before publishing.`
+}
+
 function PageHeading({ eyebrow, title, description, actions }: {
   eyebrow: string
   title: string
@@ -218,6 +222,12 @@ export function StudioPage() {
   }, [contentAnalysis, setContentAnalysis])
 
   useEffect(() => {
+    if (generated && /One is nurturing champions|At Brand Sphere, we turn public market signals/i.test(generated)) {
+      setGenerated(createBrandSphereDraft(tone))
+    }
+  }, [generated, setGenerated, tone])
+
+  useEffect(() => {
     if (!mostEngagedPost?.mediaUrl) return
     setImageUrl((current) => current || mostEngagedPost.mediaUrl || '')
   }, [mostEngagedPost?.mediaUrl])
@@ -253,7 +263,7 @@ export function StudioPage() {
     if (!selectedPosts.length) { toast.info('Analyze a stored social sample first.'); return }
     // Do not copy a competitor's opening line into the draft. Use the
     // analysis only for patterns, then write a Brand Sphere-specific message.
-    setGenerated(`## Brand Sphere original draft\n\n${tone} voice\n\nSpot the signal before it becomes noise\n\nYour market is already telling a story. Brand Sphere brings public news, competitor activity, and visible content signals into one clear view—so your team can see what changed, decide what matters, and move with confidence.\n\nWhat is the one signal your team should act on this week?\n\n#BrandSphere #CompetitiveIntelligence #MarketSignals\n\n---\nDrafted from observed public patterns, not copied text. Review claims, links, and brand fit before publishing.`)
+    setGenerated(createBrandSphereDraft(tone))
     toast.success('Original social draft created for review.')
   }
 
