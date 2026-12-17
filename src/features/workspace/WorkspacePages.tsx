@@ -45,9 +45,14 @@ function formatModelAnalysis(value: unknown): string {
     ? (outer as { choices?: Array<{ text?: string }> }).choices?.[0]?.text || ''
     : typeof outer === 'string' ? outer : JSON.stringify(outer, null, 2)
   const cleaned = rawText.replace(/^\s*```(?:json|markdown)?\s*/i, '').replace(/\s*```\s*$/i, '').trim()
-  const nested = cleaned.match(/JSON Response:\s*([\s\S]*)/i)?.[1]?.trim() || cleaned
+  const nested = cleaned.match(/```(?:json)?\s*([\s\S]*?)```/i)?.[1]?.trim()
+    || cleaned.match(/JSON Response:\s*([\s\S]*)/i)?.[1]?.replace(/^```(?:json)?\s*/i, '').replace(/\s*```[\s\S]*$/i, '').trim()
+    || cleaned
   try {
-    const parsed = JSON.parse(nested)
+    // Some smaller instruct models emit percentages as bare JSON values (2.33%),
+    // which is readable but technically invalid JSON. Quote those values before parsing.
+    const normalizedJson = nested.replace(/(:\s*)(\d+(?:\.\d+)?)%([,}\n])/g, '$1"$2%"$3')
+    const parsed = JSON.parse(normalizedJson)
     if (parsed && typeof parsed === 'object') {
       return Object.entries(parsed).map(([key, item]) => {
         const label = key.replace(/([A-Z])/g, ' $1').replace(/^./, (letter) => letter.toUpperCase())
