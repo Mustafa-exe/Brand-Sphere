@@ -692,7 +692,8 @@ export default {
     const cacheKey = new Request(
         `${new URL(request.url).origin}/cache/news-v5?query=${encodeURIComponent(query)}&timespan=${timespan}`,
     )
-    const cached = await caches.default.match(cacheKey)
+    const forceRefresh = requestUrl.searchParams.get('refresh') === '1'
+    const cached = forceRefresh ? undefined : await caches.default.match(cacheKey)
     if (cached) {
       const retryAfter = cached.headers.get('Retry-After')
       return jsonResponse(

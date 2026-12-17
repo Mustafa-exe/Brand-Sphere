@@ -23,7 +23,7 @@ const workerUrl = import.meta.env.VITE_NEWS_WORKER_URL ||
   (import.meta.env.DEV ? 'http://127.0.0.1:8787' : '')
 const workerFallbackUrl = 'https://brand-sphere-news.brand-sphere-news-worker.workers.dev'
 
-export async function searchPublicNews(query: string, timespan = '30d'): Promise<PublicNewsResponse> {
+export async function searchPublicNews(query: string, timespan = '30d', forceRefresh = false): Promise<PublicNewsResponse> {
   const user = auth.currentUser
   if (!user) throw new Error('Sign in before refreshing public news.')
   if (!workerUrl) {
@@ -37,6 +37,7 @@ export async function searchPublicNews(query: string, timespan = '30d'): Promise
     const endpoint = new URL('/api/news', baseUrl)
     endpoint.searchParams.set('query', query)
     endpoint.searchParams.set('timespan', timespan)
+    if (forceRefresh) endpoint.searchParams.set('refresh', '1')
     try {
       response = await fetch(endpoint, { headers: { Authorization: `Bearer ${await user.getIdToken()}` } })
       break
@@ -77,6 +78,9 @@ export async function savePublicNews(
   articles: PublicNewsResponse['articles'],
 ): Promise<void> {
   if (!workspaceId) throw new Error('A workspace is required to save news coverage.')
+  // Do not erase a previously valid snapshot when every upstream provider is
+  // temporarily unavailable. The UI can show the provider error and retry.
+  if (!articles.length && /unavailable/i.test(source)) return
 
   const batchSize = 400
   const ids = await Promise.all(articles.map((article) => articleId(article.url)))
@@ -98,9 +102,10 @@ export async function savePublicNews(
 
   const newsCollection = collection(db, 'workspaces', workspaceId, 'newsArticles')
   const trackedArticles = await getDocs(query(newsCollection, where('trackedBy', 'array-contains', trackerKey)))
-  const staleFallbackArticles = trackedArticles.docs.filter((record) =>
-    record.data().source === 'Hacker News (Algolia)' && !currentIds.has(record.id),
-  )
+  // A refresh represents the current provider snapshot. Remove records that
+  // disappeared from that snapshot, while preserving records shared with
+  // another tracker. This prevents old provider results from looking static.
+  const staleFallbackArticles = trackedArticles.docs.filter((record) => !currentIds.has(record.id))
   for (let start = 0; start < staleFallbackArticles.length; start += batchSize) {
     const batch = writeBatch(db)
     staleFallbackArticles.slice(start, start + batchSize).forEach((record) => {

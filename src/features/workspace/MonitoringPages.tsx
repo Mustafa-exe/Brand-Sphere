@@ -132,7 +132,7 @@ async function refreshTracker(
   trackerKey: string,
   query: string,
 ): Promise<{ fetchedAt: string; count: number; source: string }> {
-  const result = await searchPublicNews(query)
+  const result = await searchPublicNews(query, '30d', true)
   await savePublicNews(workspaceId, trackerKey, result.source, result.articles)
   return { fetchedAt: result.fetchedAt, count: result.articles.length, source: result.source }
 }
