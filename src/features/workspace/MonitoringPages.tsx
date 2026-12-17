@@ -658,6 +658,7 @@ export function ContentPage() {
   const [sourceFilter, setSourceFilter] = useState('All sources')
   const [trackedFilter, setTrackedFilter] = useState('All tracked items')
   const [search, setSearch] = useState('')
+  const [visibleArticleLimit, setVisibleArticleLimit] = useState(10)
 
   const trackedOptions = [
     ...competitors.map((item) => ({ key: `competitor:${item.id}`, label: item.name })),
@@ -669,6 +670,10 @@ export function ContentPage() {
     (trackedFilter === 'All tracked items' || article.trackedBy?.includes(trackedFilter)) &&
     `${article.title} ${article.domain}`.toLowerCase().includes(search.toLowerCase()),
   ).sort((left, right) => right.publishedAt.localeCompare(left.publishedAt))
+
+  useEffect(() => {
+    setVisibleArticleLimit(10)
+  }, [sourceFilter, trackedFilter, search])
 
   const publishers = useMemo(() => {
     const counts = new Map<string, number>()
@@ -747,14 +752,23 @@ export function ContentPage() {
           <h2 className="font-newsreader text-headline-sm">Sourced publication stream</h2>
           <p className="text-body-sm text-slate">{loading ? 'Loading workspace articles…' : `${filtered.length} stored articles match these filters`}</p>
         </div>
-        {filtered.length ? <div className="divide-y divide-border">
-          {filtered.slice(0, 100).map((article) => <article key={article.id} className="grid gap-2 p-4 md:grid-cols-[minmax(180px,1fr)_160px_130px_auto] md:items-center">
+        {filtered.length ? <>
+          <div className="divide-y divide-border">
+          {filtered.slice(0, visibleArticleLimit).map((article) => <article key={article.id} className="grid gap-2 p-4 md:grid-cols-[minmax(180px,1fr)_160px_130px_auto] md:items-center">
             <div className="min-w-0"><a href={article.url} target="_blank" rel="noreferrer" className="font-title-sm text-primary hover:underline">{article.title}</a><p className="break-all text-body-sm text-slate">{article.url}</p></div>
             <span className="text-body-sm text-slate">{article.domain}<span className="block text-label-sm text-slate">{article.source || 'Public news'}</span></span>
             <time className="font-mono text-label-sm text-slate" dateTime={article.publishedAt}>{new Date(article.publishedAt).toLocaleString()}</time>
             <Button size="sm" variant="secondary" onClick={() => saveToLibrary(workspaceId, article.id, { title: article.title, type: 'Article', detail: `${article.domain} · ${article.source || 'Public news'} · ${article.publishedAt}\n${article.url}`, tags: [article.domain] })}>Save</Button>
           </article>)}
-        </div> : <EmptyState icon="article" title="No public-news articles yet" description="Add tracked competitors or topics, then refresh them to populate this source-linked analysis." />}
+          </div>
+          <div className="flex items-center justify-between gap-3 border-t border-border px-4 py-3">
+            <p className="text-label-sm text-slate">Showing {Math.min(visibleArticleLimit, filtered.length)} of {filtered.length} articles</p>
+            <div className="flex gap-2">
+              {visibleArticleLimit > 10 && <Button size="sm" variant="secondary" onClick={() => setVisibleArticleLimit(10)}>Collapse</Button>}
+              {visibleArticleLimit < filtered.length && <Button size="sm" variant="secondary" onClick={() => setVisibleArticleLimit((current) => Math.min(current + 10, filtered.length))}>Show 10 more</Button>}
+            </div>
+          </div>
+        </> : <EmptyState icon="article" title="No public-news articles yet" description="Add tracked competitors or topics, then refresh them to populate this source-linked analysis." />}
       </Card>
       <p className="mt-3 text-label-sm text-slate">Each result retains its provider, publisher link, and timestamp. Hacker News fallback results are community story submissions, not broad news-index coverage.</p>
     </div>
