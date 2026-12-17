@@ -54,10 +54,14 @@ function formatModelAnalysis(value: unknown): string {
     const normalizedJson = nested.replace(/(:\s*)(\d+(?:\.\d+)?)%([,}\n])/g, '$1"$2%"$3')
     const parsed = JSON.parse(normalizedJson)
     if (parsed && typeof parsed === 'object') {
+      const formatItem = (item: unknown): string => {
+        if (Array.isArray(item)) return item.map((entry) => `• ${formatItem(entry)}`).join('\n')
+        if (item && typeof item === 'object') return Object.entries(item).map(([key, value]) => `${key.replace(/([A-Z])/g, ' $1').replace(/^./, (letter) => letter.toUpperCase())}: ${formatItem(value)}`).join('\n')
+        return String(item)
+      }
       return Object.entries(parsed).map(([key, item]) => {
         const label = key.replace(/([A-Z])/g, ' $1').replace(/^./, (letter) => letter.toUpperCase())
-        const text = Array.isArray(item) ? item.map((entry) => `• ${typeof entry === 'string' ? entry : JSON.stringify(entry)}`).join('\n') : typeof item === 'object' ? JSON.stringify(item, null, 2) : String(item)
-        return `${label}\n${text}`
+        return `${label}\n${formatItem(item)}`
       }).join('\n\n')
     }
   } catch { /* Keep the model's readable text when it is not JSON. */ }
@@ -204,6 +208,14 @@ export function StudioPage() {
     const score = (post: SocialPost) => (post.likes || post.reactions || 0) + (post.comments || 0) * 2 + (post.views || 0) / 10
     return score(right) - score(left)
   })[0]
+
+  // Migrate older browser-saved raw completion envelopes into the readable
+  // format so users do not need to run the analysis again.
+  useEffect(() => {
+    if (contentAnalysis && (/^\s*\{/.test(contentAnalysis) || contentAnalysis.includes('JSON Response:'))) {
+      setContentAnalysis(formatModelAnalysis(contentAnalysis))
+    }
+  }, [contentAnalysis, setContentAnalysis])
 
   useEffect(() => {
     if (!mostEngagedPost?.mediaUrl) return
