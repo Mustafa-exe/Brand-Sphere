@@ -239,8 +239,9 @@ export function StudioPage() {
 
   const generateSocialDraft = () => {
     if (!selectedPosts.length) { toast.info('Analyze a stored social sample first.'); return }
-    const theme = selectedPosts[0].text.split(/[.!?]/)[0].trim().slice(0, 110)
-    setGenerated(`## Brand Sphere original draft\n\n${tone} voice\n\n${theme || 'A clearer way to turn market signals into action'}\n\nAt Brand Sphere, we turn public market signals into focused decisions—so teams can spot movement early, understand what changed, and act with confidence.\n\nWhat signal are you watching this week?\n\n#BrandSphere #CompetitiveIntelligence\n\n---\nDrafted from observed public patterns, not copied text. Review claims, links, and brand fit before publishing.`)
+    // Do not copy a competitor's opening line into the draft. Use the
+    // analysis only for patterns, then write a Brand Sphere-specific message.
+    setGenerated(`## Brand Sphere original draft\n\n${tone} voice\n\nSpot the signal before it becomes noise\n\nYour market is already telling a story. Brand Sphere brings public news, competitor activity, and visible content signals into one clear view—so your team can see what changed, decide what matters, and move with confidence.\n\nWhat is the one signal your team should act on this week?\n\n#BrandSphere #CompetitiveIntelligence #MarketSignals\n\n---\nDrafted from observed public patterns, not copied text. Review claims, links, and brand fit before publishing.`)
     toast.success('Original social draft created for review.')
   }
 
