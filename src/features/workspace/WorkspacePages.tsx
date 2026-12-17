@@ -39,6 +39,26 @@ function Icon({ children, className = '' }: { children: string; className?: stri
   return <span className={`material-symbols-outlined ${className}`}>{children}</span>
 }
 
+function formatModelAnalysis(value: unknown): string {
+  const outer = typeof value === 'string' ? (() => { try { return JSON.parse(value) } catch { return value } })() : value
+  const rawText = typeof outer === 'object' && outer && 'choices' in outer
+    ? (outer as { choices?: Array<{ text?: string }> }).choices?.[0]?.text || ''
+    : typeof outer === 'string' ? outer : JSON.stringify(outer, null, 2)
+  const cleaned = rawText.replace(/^\s*```(?:json|markdown)?\s*/i, '').replace(/\s*```\s*$/i, '').trim()
+  const nested = cleaned.match(/JSON Response:\s*([\s\S]*)/i)?.[1]?.trim() || cleaned
+  try {
+    const parsed = JSON.parse(nested)
+    if (parsed && typeof parsed === 'object') {
+      return Object.entries(parsed).map(([key, item]) => {
+        const label = key.replace(/([A-Z])/g, ' $1').replace(/^./, (letter) => letter.toUpperCase())
+        const text = Array.isArray(item) ? item.map((entry) => `• ${typeof entry === 'string' ? entry : JSON.stringify(entry)}`).join('\n') : typeof item === 'object' ? JSON.stringify(item, null, 2) : String(item)
+        return `${label}\n${text}`
+      }).join('\n\n')
+    }
+  } catch { /* Keep the model's readable text when it is not JSON. */ }
+  return nested
+}
+
 function PageHeading({ eyebrow, title, description, actions }: {
   eyebrow: string
   title: string
@@ -207,7 +227,7 @@ export function StudioPage() {
       const response = await fetch(`${import.meta.env.VITE_NEWS_WORKER_URL}/api/analyze-posts`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${await auth.currentUser.getIdToken()}` }, body: JSON.stringify({ voice: tone, posts: selectedPosts }) })
       const body = await response.json() as { result?: unknown; error?: string }
       if (!response.ok) throw new Error(body.error || 'Post analysis failed.')
-      setContentAnalysis(JSON.stringify(body.result, null, 2))
+      setContentAnalysis(formatModelAnalysis(body.result))
       toast.success(`AI analyzed ${selectedPosts.length} stored competitor posts.`)
     } catch (error) { console.error('Post analysis failed', error); toast.error(error instanceof Error ? error.message : 'Post analysis failed.') }
   }
@@ -296,7 +316,7 @@ export function StudioPage() {
           </div>
           <Button disabled={!trends.length} onClick={generate}><Icon className="mr-1 text-[18px]">description</Icon>Create sourced outline</Button>
           <div className="mt-4 flex flex-wrap gap-2"><Button variant="secondary" onClick={analyzePosts} disabled={!selectedPosts.length}><Icon className="mr-1 text-[18px]">analytics</Icon>Analyze competitor posts ({selectedPosts.length})</Button><Button variant="secondary" onClick={generateSocialDraft} disabled={!selectedPosts.length}><Icon className="mr-1 text-[18px]">auto_awesome</Icon>Generate original social draft</Button></div><p className="mt-2 text-body-sm text-slate">{selectedPosts.length ? `${selectedPosts.length} stored public posts are ready for AI analysis.` : 'No stored social posts yet. Refresh Instagram or another permitted social profile from Competitors first.'}</p>
-          {contentAnalysis && <label className="mt-5 block"><span className="mb-2 block font-mono text-label-sm uppercase text-slate">Content intelligence analysis</span><textarea aria-label="Content intelligence analysis" value={contentAnalysis} onChange={(event) => setContentAnalysis(event.target.value)} rows={12} className="w-full resize-y rounded-card border border-border-light bg-[#F8F7F4] p-3 font-mono text-body-sm leading-6 text-ink outline-none focus:border-primary" /></label>}
+          {contentAnalysis && <label className="mt-5 block"><span className="mb-1 block font-mono text-label-sm uppercase text-slate">Content intelligence analysis</span><span className="mb-2 block text-body-sm text-slate">Structured from the selected public posts. Each section reflects visible evidence; it is not private reach or guaranteed causation.</span><textarea aria-label="Content intelligence analysis" value={contentAnalysis} onChange={(event) => setContentAnalysis(event.target.value)} rows={16} className="w-full resize-y rounded-card border border-border-light bg-white p-4 font-inter text-body-md leading-7 text-ink outline-none focus:border-primary" /></label>}
           <div className="mt-5 rounded-card border border-border-light bg-[#F8F7F4] p-4"><p className="font-mono text-label-sm uppercase text-slate">Computer vision + image post lab</p><p className="mt-1 text-body-sm text-slate">The five newest stored competitor posts are compared by visible engagement. The top post supplies the creative reference and generation brief.</p>{latestPosts.length > 0 && <div className="mt-3 rounded-card border border-border bg-white p-3"><p className="font-mono text-label-sm uppercase text-slate">Latest five competitor posts</p><div className="mt-2 grid grid-cols-5 gap-2">{latestPosts.map((post) => <div key={post.id} className={`overflow-hidden rounded border ${post.id === mostEngagedPost?.id ? 'border-primary ring-2 ring-primary/20' : 'border-border-light'}`}>{post.mediaUrl ? <img src={post.mediaUrl} alt="Competitor public creative" className="aspect-square w-full object-cover" /> : <div className="flex aspect-square items-center justify-center bg-slate-100 text-[10px] text-slate">No image</div>}<p className="p-1 text-[10px] text-slate">{(post.likes || post.reactions || 0) + (post.comments || 0) * 2} score</p></div>)}</div><p className="mt-2 text-body-sm text-slate">Highest visible engagement is highlighted. {mostEngagedPost?.mediaUrl ? 'Its image is selected automatically for computer-vision analysis.' : 'No stored post has a usable public image URL yet.'}</p></div>}<Input aria-label="Public image URL" value={imageUrl} onChange={(event) => setImageUrl(event.target.value)} placeholder="https://example.com/public-image.jpg" className="mt-3" /><div className="mt-3 flex flex-wrap gap-2"><Button variant="secondary" disabled={visionLoading || !imageUrl} onClick={analyzeCreative}><Icon className="mr-1 text-[18px]">image_search</Icon>{visionLoading ? 'Analyzing…' : 'Analyze creative'}</Button><Button variant="secondary" disabled={imageGenerating || !mostEngagedPost} onClick={generateImagePost}><Icon className="mr-1 text-[18px]">image</Icon>{imageGenerating ? 'Generating…' : 'Generate image post'}</Button></div>{visionResult && <textarea aria-label="Vision analysis result" value={visionResult} onChange={(event) => setVisionResult(event.target.value)} rows={10} className="mt-3 w-full resize-y rounded-card border border-border-light bg-white p-3 font-mono text-body-sm leading-6 outline-none" />}{(imageUrl || generatedImage) && <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2"><div><p className="mb-1 font-mono text-label-sm uppercase text-slate">Competitor reference</p>{imageUrl ? <img src={imageUrl} alt="Most engaged competitor creative" className="aspect-square w-full rounded-card border border-border object-cover" /> : <div className="flex aspect-square items-center justify-center rounded-card border border-border text-body-sm text-slate">No public image</div>}</div><div><p className="mb-1 font-mono text-label-sm uppercase text-slate">Brand Sphere original</p>{generatedImage ? <img src={generatedImage} alt="Generated Brand Sphere social draft" className="aspect-square w-full rounded-card border border-border object-cover" /> : <div className="flex aspect-square items-center justify-center rounded-card border border-border text-body-sm text-slate">Generate to compare</div>}</div></div>}</div>
           <div className="my-5 border-t border-border" />
           {generated ? <label className="mt-4 block"><span className="mb-2 block font-mono text-label-sm uppercase text-slate">Brief outline</span><textarea aria-label="Draft content" value={generated} onChange={(event) => setGenerated(event.target.value)} rows={20} className="w-full resize-y rounded-card border border-border-light bg-white p-3 font-inter text-body-md leading-7 text-ink outline-none focus:border-primary" /></label> : <EmptyState icon="edit_document" title="No outline created" description="Choose a tracked topic with refreshed articles, add a brief, and create a source-linked outline." />}
